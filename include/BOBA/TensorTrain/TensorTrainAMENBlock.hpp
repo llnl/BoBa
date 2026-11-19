@@ -288,6 +288,9 @@ struct CoupledSolve3DGMRESOperator
   std::vector<::boba::Vector<space, data_t>> scalar_row_factors;
   /// Diagonal mode: when set and no blocks are given, the operator is diag(diagonal) (a Jacobi preconditioner).
   ::boba::Vector<space, data_t> diagonal;
+  /// Coupled mode: the operator is (site operator) + shift I.  With orthonormal interface bases this is the Galerkin
+  /// projection of (A + shift I): a shift >= the operator's compression error keeps the site systems SPD.
+  data_t shift = 0;
   /// CPU: number of std::threads for the apply.  Each nonzero (row, column) block is cut into chunks of the output's
   /// trailing rank index ry2 (the last index of phi_right), in proportion to its cost, so the threads share the large
   /// blocks; each chunk runs the block kernel on its slice of phi_right and writes a disjoint part of the output (no
@@ -475,6 +478,16 @@ struct CoupledSolve3DGMRESOperator
         output_view({offset + idx}) = factor * output_block_view({idx});
       });
     }
+    if (shift != data_t{0})
+    {
+      auto out_view = output.view();
+      auto in_view = input.const_view();
+      const data_t sh = shift;
+      ::boba::loop<space, 1>(static_cast<index_t>(input.size()), [=] __boba_host_device__(index_t idx)
+      {
+        out_view({idx}) += sh * in_view({idx});
+      });
+    }
     return output;
   }
 };
@@ -542,6 +555,9 @@ struct TensorTrainAMENBlock
   /// block pairs on this many std::threads (0: site_apply_threads, or BOBA_AMEN_THREADS); 1: serial.  Each pair writes
   /// its own environment from the shared site cores.  BOBA_AMEN_SERIAL_ENVIRONMENTS=1 forces the serial loops.
   int environment_threads = 0;
+  /// Matrix-free coupled site solves: solve (site operator + site_shift I) instead (see CoupledSolve3DGMRESOperator::
+  /// shift).  0: unshifted.
+  double site_shift = 0;
   /// Number of site solves that fell back from CG to GMRES (diagnostics).
   size_t cg_fallbacks = 0;
   /// Assemble a reference matrix and compare it with the matrix-free action.
@@ -1268,6 +1284,7 @@ struct TensorTrainAMENBlock
             coupled_operator.offsets = coupled_offsets;
             if (site_apply_threads > 0) coupled_operator.threads = site_apply_threads;
             else if (const char* env = std::getenv("BOBA_AMEN_THREADS")) coupled_operator.threads = std::max(1, std::atoi(env));
+            coupled_operator.shift = static_cast<data_t>(site_shift);
             coupled_operator.row_factors.assign(Kay, data_t{1});
             for (size_t kj = 0; kj < Kay; kj++)
             {
@@ -2422,6 +2439,7 @@ private:
       for (index_t k = 0; k < size; ++k)
         db[k] *= op.scalar_row_factors.empty() ? block_factor : op.scalar_row_factors[b].data()[k];
     }
+    for (index_t k = 0; k < op.offsets.back(); ++k) d[k] += op.shift;
     for (index_t k = 0; k < op.offsets.back(); ++k) d[k] = (d[k] != 0 && std::isfinite(d[k])) ? 1 / d[k] : data_t{1};
     return dinv;
   }
