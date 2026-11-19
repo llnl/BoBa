@@ -1788,23 +1788,36 @@ struct TensorTrainAMENBlock
 
             boba::Tensor<3, space, data_t> crzAt({rz[ki][i], cry(ki).sizes(i), rz[ki][i + 1]});
             crzAt.fill_with_zeros();
-            for (size_t kj = 0; kj < Kay; kj++)
             {
-              if (crA({ki, kj}).get_number_elements() == 0)
+              // the row's block applies are independent: computed on threads (as the environments), summed in order
+              std::vector<boba::Tensor<3, space, data_t>> rowTerms(Kay);
+              std::vector<bool> present(Kay, false);
+              auto term = [&](size_t kj) {
+                rowTerms[kj] = bfun3_block(phiza[ki][kj].cores[i], crA({ki, kj}).cores[i], phiza[ki][kj].cores[i + 1],
+                                           (kj == ki) ? uvT : site_x_cores[kj], ki, kj, i, "lr-crzAt");
+              };
+              std::vector<size_t> cols;
+              for (size_t kj = 0; kj < Kay; kj++) if (crA({ki, kj}).get_number_elements() != 0) { cols.push_back(kj); present[kj] = true; }
+              int threads = environment_threads > 0 ? environment_threads : site_apply_threads;
+              if (threads <= 0) if (const char* env = std::getenv("BOBA_AMEN_THREADS")) threads = std::max(1, std::atoi(env));
+              if (space != ::boba::execution_space::CPU || threads <= 1 || cols.size() <= 1 || std::getenv("BOBA_AMEN_SERIAL_ENVIRONMENTS"))
+                for (size_t kj : cols) term(kj);
+              else
               {
-                continue;
+                std::atomic<size_t> next{0};
+                std::vector<std::exception_ptr> errors(static_cast<size_t>(threads));
+                auto worker = [&](int t) {
+                  try { for (size_t k; (k = next.fetch_add(1)) < cols.size();) term(cols[k]); }
+                  catch (...) { errors[static_cast<size_t>(t)] = std::current_exception(); next = cols.size(); }
+                };
+                std::vector<std::thread> pool;
+                const int used = std::min<int>(threads, static_cast<int>(cols.size()));
+                for (int t = 1; t < used; ++t) pool.emplace_back(worker, t);
+                worker(0);
+                for (auto& th : pool) th.join();
+                for (auto& e : errors) if (e) std::rethrow_exception(e);
               }
-
-              auto x_core = (kj == ki) ? uvT : site_x_cores[kj];
-              crzAt += bfun3_block(
-                phiza[ki][kj].cores[i],
-                crA({ki, kj}).cores[i],
-                phiza[ki][kj].cores[i + 1],
-                x_core,
-                ki,
-                kj,
-                i,
-                "lr-crzAt");
+              for (size_t kj = 0; kj < Kay; kj++) if (present[kj]) crzAt += rowTerms[kj];
             }
 
             auto crzy = project_phizy_block(
@@ -2378,18 +2391,32 @@ private:
         for (size_t q = 0; q < sp->pairs.size(); ++q)
           if (sp->pairs[q].first == sp->pairs[q].second) diagSlice[static_cast<size_t>(sp->pairs[q].first)] = long(q);
       }
-      for (index_t n = 0; n < N; ++n)
-      {
-        if (packedDiag)
+      // the mode indices n are independent: on op.threads threads (disjoint writes; same arithmetic per entry)
+      auto diag_range = [&](index_t n0, index_t n1) {
+        MatX an_local(R1, R2);
+        for (index_t n = n0; n < n1; ++n)
         {
-          if (diagSlice[static_cast<size_t>(n)] < 0) { for (index_t j = 0; j < Y2; ++j) for (index_t i = 0; i < Y1; ++i) db[i + Y1 * (n + N * j)] = 0; continue; }
-          an = Eigen::Map<const MatX>(sp->blocks.data() + size_t(diagSlice[static_cast<size_t>(n)]) * static_cast<size_t>(R1 * R2), R1, R2);
+          if (packedDiag)
+          {
+            if (diagSlice[static_cast<size_t>(n)] < 0) { for (index_t j = 0; j < Y2; ++j) for (index_t i = 0; i < Y1; ++i) db[i + Y1 * (n + N * j)] = 0; continue; }
+            an_local = Eigen::Map<const MatX>(sp->blocks.data() + size_t(diagSlice[static_cast<size_t>(n)]) * static_cast<size_t>(R1 * R2), R1, R2);
+          }
+          else
+            for (index_t r2 = 0; r2 < R2; ++r2) for (index_t r1 = 0; r1 < R1; ++r1) an_local(r1, r2) = A.data()[r1 + R1 * (n + N * (n + M * r2))];
+          const MatX dn = p1 * an_local * p2;   // (Y1, Y2)
+          for (index_t j = 0; j < Y2; ++j) for (index_t i = 0; i < Y1; ++i) db[i + Y1 * (n + N * j)] = dn(i, j);
         }
-        else
-          for (index_t r2 = 0; r2 < R2; ++r2) for (index_t r1 = 0; r1 < R1; ++r1) an(r1, r2) = A.data()[r1 + R1 * (n + N * (n + M * r2))];
-        const MatX dn = p1 * an * p2;   // (Y1, Y2)
-        for (index_t j = 0; j < Y2; ++j) for (index_t i = 0; i < Y1; ++i) db[i + Y1 * (n + N * j)] = dn(i, j);
+      };
+      const index_t nthreads = std::max<index_t>(1, std::min<index_t>(op.threads, N));
+      if (nthreads <= 1) diag_range(0, N);
+      else
+      {
+        std::vector<std::thread> pool;
+        for (index_t t = 1; t < nthreads; ++t) pool.emplace_back(diag_range, N * t / nthreads, N * (t + 1) / nthreads);
+        diag_range(0, N / nthreads);
+        for (auto& th : pool) th.join();
       }
+      (void) an;
       const data_t block_factor = op.row_factors.empty() ? data_t{1} : op.row_factors[b];
       const index_t size = op.offsets[b + 1] - op.offsets[b];
       for (index_t k = 0; k < size; ++k)
