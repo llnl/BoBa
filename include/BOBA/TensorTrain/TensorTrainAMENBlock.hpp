@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <map>
 #include <tuple>
+#include <type_traits>
+#include <vector>
 
 namespace boba
 {
@@ -29,10 +31,48 @@ struct CoreSliceSparsity
   std::vector<data_t> blocks;                        // ra1 x ra2 per pair, column-major, in the order of pairs
 };
 
-/// AxPhi2(ra1, n, rx1, ry2) = sum_{m, ra2} A(ra1, n, m, ra2) xPhi2(rx1, m, ra2, ry2) over the nonzero slices of A only
-/// (host tensors; first index fastest).  Same result as the dense contraction in bfun3.
+#ifdef BOBA_EXTERNAL_GEMM
+/// Optional external GEMM (column-major, C = alpha op(A) op(B) + beta C), defined by the application in a separate
+/// translation unit, e.g. with cblas_dgemm from Accelerate, so that no BLAS header meets the other libraries' Fortran
+/// BLAS declarations in one translation unit.
+void external_gemm(bool transA, bool transB, long m, long n, long k, double alpha, const double* A, long lda,
+                   const double* B, long ldb, double beta, double* C, long ldc);
+void external_gemm(bool transA, bool transB, long m, long n, long k, float alpha, const float* A, long lda,
+                   const float* B, long ldb, float beta, float* C, long ldc);
+#endif
+
+namespace detail
+{
+/// column-major GEMM on raw buffers: C(m x n) = alpha op(A) op(B) + beta C, op(X) = X or X^T; through external_gemm
+/// when BOBA_EXTERNAL_GEMM is defined (double and float), Eigen otherwise
+template <typename data_t>
+inline void gemm_cm(bool transA, bool transB, index_t m, index_t n, index_t k, data_t alpha, const data_t* A, index_t lda,
+                    const data_t* B, index_t ldb, data_t beta, data_t* C, index_t ldc)
+{
+#ifdef BOBA_EXTERNAL_GEMM
+  if constexpr (std::is_same_v<data_t, double> || std::is_same_v<data_t, float>)
+  {
+    external_gemm(transA, transB, long(m), long(n), long(k), alpha, A, long(lda), B, long(ldb), beta, C, long(ldc));
+    return;
+  }
+#endif
+  using MatX = Eigen::Matrix<data_t, Eigen::Dynamic, Eigen::Dynamic>;
+  using Stride = Eigen::OuterStride<>;
+  Eigen::Map<const MatX, 0, Stride> Am(A, transA ? k : m, transA ? m : k, Stride(lda));
+  Eigen::Map<const MatX, 0, Stride> Bm(B, transB ? n : k, transB ? k : n, Stride(ldb));
+  Eigen::Map<MatX, 0, Stride> Cm(C, m, n, Stride(ldc));
+  if (beta == data_t(0)) Cm.setZero(); else if (beta != data_t(1)) Cm *= beta;
+  if (!transA && !transB) Cm.noalias() += alpha * (Am * Bm);
+  else if (transA && !transB) Cm.noalias() += alpha * (Am.transpose() * Bm);
+  else if (!transA && transB) Cm.noalias() += alpha * (Am * Bm.transpose());
+  else Cm.noalias() += alpha * (Am.transpose() * Bm.transpose());
+}
+}
+
+/// Reference version of bfun3_sparse (Eigen Tensor contractions; the version before 11-27), kept for testing and for
+/// BOBA_BFUN3_REFERENCE=1.
 template <execution_space space, typename data_t>
-boba::Tensor<3, space, data_t> bfun3_sparse(
+boba::Tensor<3, space, data_t> bfun3_sparse_reference(
   const boba::Tensor<3, space, data_t>& Phi1,
   const CoreSliceSparsity<data_t>& A,
   const boba::Tensor<3, space, data_t>& Phi2,
@@ -70,6 +110,45 @@ boba::Tensor<3, space, data_t> bfun3_sparse(
   }
   return boba::tensor_contraction<2>(
     {"ry1", "rx1", "ra1"}, Phi1, {"ra1", "n", "rx1", "ry2"}, AxPhi2, {"ry1", "n", "ry2"});
+}
+
+/// out(ry1, n, ry2) = sum Phi1(ry1, rx1, ra1) A(ra1, n, m, ra2) x(rx1, m, rx2) Phi2(rx2, ra2, ry2) over the nonzero
+/// slices of A only (host tensors; first index fastest).  Same result as the dense contraction in bfun3.
+/// As three GEMM stages on raw buffers (11-27; the Eigen Tensor contractions of the reference version were most of the
+/// coupled AMEn site applies at p = 4 and cannot use an external BLAS):
+///   xPhi2(rx1, m, ra2, ry2) = x[(rx1 m) x rx2] Phi2[rx2 x (ra2 ry2)]                       one GEMM, no copies
+///   Ax(rx1, ra1, n, ry2)   += xPhi2(:, m, :, ry2)[rx1 x ra2] A_nm^T[ra2 x ra1]            per slice and ry2
+///   out(ry1, n, ry2)        = Phi1[ry1 x (rx1 ra1)] Ax[(rx1 ra1) x (n ry2)]                one GEMM
+/// BOBA_BFUN3_REFERENCE=1: the reference version.
+template <execution_space space, typename data_t>
+boba::Tensor<3, space, data_t> bfun3_sparse(
+  const boba::Tensor<3, space, data_t>& Phi1,
+  const CoreSliceSparsity<data_t>& A,
+  const boba::Tensor<3, space, data_t>& Phi2,
+  const boba::Tensor<3, space, data_t>& x)
+{
+  static const bool reference = std::getenv("BOBA_BFUN3_REFERENCE") != nullptr;
+  if (reference) return bfun3_sparse_reference(Phi1, A, Phi2, x);
+  const index_t X1 = x.sizes(0), M = x.sizes(1), RX2 = x.sizes(2);
+  const index_t R2 = Phi2.sizes(1), Y2 = Phi2.sizes(2), RY1 = Phi1.sizes(0), R1 = A.ra1, N = A.n;
+  boba_always_assert(Phi2.sizes(0) == RX2 && M == A.m && R2 == A.ra2 && Phi1.sizes(1) == X1 && Phi1.sizes(2) == R1,
+                     "bfun3_sparse: size mismatch");
+  std::vector<data_t> xPhi2(static_cast<size_t>(X1 * M * R2 * Y2));
+  detail::gemm_cm<data_t>(false, false, X1 * M, R2 * Y2, RX2, data_t(1), x.data(), X1 * M, Phi2.data(), RX2, data_t(0),
+                          xPhi2.data(), X1 * M);
+  std::vector<data_t> Ax(static_cast<size_t>(X1 * R1 * N * Y2), data_t(0));
+  for (size_t q = 0; q < A.pairs.size(); ++q)
+  {
+    const index_t n = A.pairs[q].first, m = A.pairs[q].second;
+    const data_t* Anm = A.blocks.data() + q * static_cast<size_t>(R1 * R2);
+    for (index_t ry2 = 0; ry2 < Y2; ++ry2)
+      detail::gemm_cm<data_t>(false, true, X1, R1, R2, data_t(1), xPhi2.data() + X1 * (m + M * R2 * ry2), X1 * M, Anm, R1,
+                              data_t(1), Ax.data() + X1 * R1 * (n + N * ry2), X1);
+  }
+  boba::Tensor<3, space, data_t> out({RY1, N, Y2});
+  detail::gemm_cm<data_t>(false, false, RY1, N * Y2, X1 * R1, data_t(1), Phi1.data(), RY1, Ax.data(), X1 * R1, data_t(0),
+                          out.data(), RY1);
+  return out;
 }
 
 /// compute_next_Phi (TensorTrainSolver_utilities.hpp) for an operator core given only by its nonzero slices.
