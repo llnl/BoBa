@@ -12,6 +12,7 @@
 #pragma once
 
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <tuple>
 #include <type_traits>
@@ -639,6 +640,18 @@ struct TensorTrainAMENBlock
   double site_shift = 0;
   /// Number of site solves that fell back from CG to GMRES (diagnostics).
   size_t cg_fallbacks = 0;
+  /// CG site solves with a packed operator (data_t = double, host): mixed precision by iterative refinement.  The
+  /// residual of the site system is formed in double; the correction solves the site system in single precision (float
+  /// copies of the packed slices and of the environments; single-precision GEMMs in bfun3_sparse) by PCG to the
+  /// relative accuracy still needed, floored at mixed_precision_inner_floor; then the double residual again.  Stops by the
+  /// same residual test as the double CG (or by the energy stop of the inner CG).  Non-positive curvature in single
+  /// precision, or a refinement pass that fails to reduce the residual, continues with the double CG from the current
+  /// iterate.  The float copies of the packed slices live for one solve() call.
+  bool mixed_precision_site_solve = false;
+  double mixed_precision_inner_floor = 1e-4;
+  size_t mixed_precision_max_passes = 6;
+  /// diagnostics: mixed-precision site solves, refinement passes, and fallbacks to the double CG
+  size_t mixed_solves = 0, mixed_passes = 0, mixed_fallbacks = 0;
   /// Assemble a reference matrix and compare it with the matrix-free action.
   bool validate_coupled_matrix_free_operator = false;
   /// Memory budget (bytes) for reusing the operator row Grams of the matrix-free site scaling across sweeps
@@ -769,6 +782,7 @@ struct TensorTrainAMENBlock
     size_t Kay = crA.block_rows;
     bool has_offdiag_blocks = false;
     packed_by_core_.clear();
+    packed_float_.clear();
     if (packed_operator != nullptr)
     {
       boba_always_assert(packed_operator->size() == Kay, "packed_operator: block rows must match the operator");
@@ -2416,6 +2430,8 @@ private:
   std::map<std::tuple<size_t, size_t, size_t>, CoreSliceSparsity<data_t>> core_sparsity_cache_;
   // packed_operator, keyed by the address of the corresponding (placeholder) dense core of the operator in solve()
   std::map<const void*, const CoreSliceSparsity<data_t>*> packed_by_core_;
+  // mixed_precision_site_solve: float copies of the packed slices, keyed by the double slices (one solve() call)
+  std::map<const void*, CoreSliceSparsity<float>> packed_float_;
   const CoreSliceSparsity<data_t>* packed_for(const void* core) const
   {
     if (packed_by_core_.empty()) return nullptr;
@@ -2555,6 +2571,155 @@ private:
     for (auto& e : errors) if (e) std::rethrow_exception(e);
   }
 
+  /// Single-precision PCG on a float coupled site operator from x = 0: returns x, iterations, and whether it stopped by
+  /// the energy stop or met non-positive curvature (otherwise: residual test |r| <= target, or the iteration limit).
+  struct FloatCGResult { ::boba::Vector<::boba::execution_space::CPU, float> x; size_t its = 0; bool breakdown = false, energy_stop = false; };
+  FloatCGResult float_site_pcg(const CoupledSolve3DGMRESOperator<::boba::execution_space::CPU, float>& op,
+                               const ::boba::Vector<::boba::execution_space::CPU, float>& rhs,
+                               const ::boba::Vector<::boba::execution_space::CPU, float>* dinv, double target, size_t max_its) const
+  {
+    using fvec = ::boba::Vector<::boba::execution_space::CPU, float>;
+    const index_t n = rhs.size();
+    FloatCGResult res;
+    res.x = fvec({n}); { float* px = res.x.data(); for (index_t k = 0; k < n; ++k) px[k] = 0.0f; }
+    fvec r = rhs;
+    auto dot = [n](const fvec& a, const fvec& b) { const float* pa = a.data(); const float* pb = b.data(); double sum = 0;
+                                                   for (index_t k = 0; k < n; ++k) sum += double(pa[k]) * double(pb[k]); return sum; };
+    auto precondition = [&](const fvec& v) { fvec z = v; if (dinv) { float* pz = z.data(); const float* pd = dinv->data();
+                                                                     for (index_t k = 0; k < n; ++k) pz[k] *= pd[k]; } return z; };
+    fvec z = precondition(r), p = z;
+    double rz = dot(r, z), decrease_sum = 0;
+    std::vector<double> decrease;
+    while (res.its < max_its && std::sqrt(dot(r, r)) > target)
+    {
+      const fvec Ap = op * p;
+      const double pAp = dot(p, Ap);
+      if (!(pAp > 0)) { res.breakdown = true; break; }
+      const double alpha = rz / pAp;
+      decrease.push_back(alpha * rz); decrease_sum += alpha * rz;
+      { float* px = res.x.data(); float* pr = r.data(); const float* pp = p.data(); const float* pq = Ap.data(); const float a = float(alpha);
+        for (index_t k = 0; k < n; ++k) { px[k] += a * pp[k]; pr[k] -= a * pq[k]; } }
+      ++res.its;
+      if (cg_energy_tolerance > 0 && decrease.size() > cg_energy_delay)
+      {
+        double tail = 0;
+        for (size_t j = decrease.size() - cg_energy_delay; j < decrease.size(); ++j) tail += decrease[j];
+        if (tail <= cg_energy_tolerance * decrease_sum) { res.energy_stop = true; break; }
+      }
+      z = precondition(r);
+      const double rz_new = dot(r, z), beta = rz_new / rz;
+      rz = rz_new;
+      { float* pp = p.data(); const float* pz = z.data(); const float b = float(beta); for (index_t k = 0; k < n; ++k) pp[k] = pz[k] + b * pp[k]; }
+    }
+    return res;
+  }
+
+  /// mixed_precision_site_solve: CG by iterative refinement (see the option).  Returns true when done (x the solution);
+  /// false to continue with the double CG from x.
+  bool mixed_precision_site_cg(const CoupledSolve3DGMRESOperator<::boba::execution_space::CPU, data_t>& op,
+                               const ::boba::Vector<::boba::execution_space::CPU, data_t>& rhs,
+                               ::boba::Vector<::boba::execution_space::CPU, data_t>& x, size_t site)
+  {
+    if constexpr (!std::is_same_v<data_t, double>) return false;
+    else
+    {
+      constexpr auto CPU = ::boba::execution_space::CPU;
+      const size_t K = op.phi_left.size();
+      // every nonzero block must be packed (its dense core a placeholder); a packed block without nonzero slices at this
+      // site is zero there (e.g. cathode-anode) and is left out of the float operator
+      auto zeroPacked = [&](size_t a, size_t b) {
+        return packed_for(op.operator_cores[a][b]) != nullptr && !op.sparse_cores.empty() && op.sparse_cores[a][b] != nullptr
+               && op.sparse_cores[a][b]->pairs.empty(); };
+      for (size_t a = 0; a < K; ++a) for (size_t b = 0; b < K; ++b)
+        if (op.operator_cores[a][b] != nullptr && !zeroPacked(a, b)
+            && (op.sparse_cores.empty() || op.sparse_cores[a][b] == nullptr || op.sparse_cores[a][b]->pairs.empty()
+                || packed_for(op.operator_cores[a][b]) == nullptr))
+        {
+          if (std::getenv("BOBA_AMEN_MIXED_VERBOSE"))
+            std::cout << "TensorTrainAMENBlock: mixed-precision CG site " << site << ": block (" << a << ", " << b << ") not packed ("
+                      << (op.sparse_cores.empty() ? "no sparse cores" : op.sparse_cores[a][b] == nullptr ? "no sparse core"
+                          : op.sparse_cores[a][b]->pairs.empty() ? "no pairs" : "not a placeholder") << "); double CG\n";
+          return false;
+        }
+      const auto t0 = std::chrono::steady_clock::now();
+      // the float operator
+      CoupledSolve3DGMRESOperator<CPU, float> opf;
+      std::deque<::boba::Tensor<3, CPU, float>> phis; std::deque<::boba::Tensor<4, CPU, float>> holders;
+      auto toFloat3 = [&](const ::boba::Tensor<3, CPU, double>& t) -> const ::boba::Tensor<3, CPU, float>* {
+        phis.emplace_back(::boba::Tensor<3, CPU, float>({t.sizes(0), t.sizes(1), t.sizes(2)}));
+        const size_t ne = size_t(t.sizes(0)) * size_t(t.sizes(1)) * size_t(t.sizes(2));
+        std::transform(t.data(), t.data() + ne, phis.back().data(), [](double v) { return float(v); });
+        return &phis.back(); };
+      opf.phi_left.assign(K, std::vector<const ::boba::Tensor<3, CPU, float>*>(K, nullptr));
+      opf.phi_right = opf.phi_left;
+      opf.operator_cores.assign(K, std::vector<const ::boba::Tensor<4, CPU, float>*>(K, nullptr));
+      opf.sparse_cores.assign(K, std::vector<const CoreSliceSparsity<float>*>(K, nullptr));
+      opf.input_sizes = op.input_sizes; opf.offsets = op.offsets; opf.threads = op.threads; opf.shift = float(op.shift);
+      opf.row_factors.clear(); for (auto f : op.row_factors) opf.row_factors.push_back(float(f));
+      for (size_t a = 0; a < K; ++a) for (size_t b = 0; b < K; ++b)
+      {
+        if (op.operator_cores[a][b] == nullptr || zeroPacked(a, b)) continue;
+        const auto& A = *op.operator_cores[a][b];
+        holders.emplace_back(::boba::Tensor<4, CPU, float>({A.sizes(0), A.sizes(1), A.sizes(2), A.sizes(3)}));
+        opf.operator_cores[a][b] = &holders.back();
+        opf.phi_left[a][b] = toFloat3(*op.phi_left[a][b]);
+        opf.phi_right[a][b] = toFloat3(*op.phi_right[a][b]);
+        const auto* sp = op.sparse_cores[a][b];
+        auto it = packed_float_.find(sp);
+        if (it == packed_float_.end())
+        {
+          CoreSliceSparsity<float> f; f.ra1 = sp->ra1; f.n = sp->n; f.m = sp->m; f.ra2 = sp->ra2; f.pairs = sp->pairs;
+          f.blocks.resize(sp->blocks.size());
+          std::transform(sp->blocks.begin(), sp->blocks.end(), f.blocks.begin(), [](double v) { return float(v); });
+          it = packed_float_.emplace(sp, std::move(f)).first;
+        }
+        opf.sparse_cores[a][b] = &it->second;
+      }
+      const index_t n = rhs.size();
+      ::boba::Vector<CPU, float> dinvf;
+      if (site_jacobi_preconditioner)
+      {
+        const auto dinv = site_operator_inverse_diagonal(op);
+        dinvf = ::boba::Vector<CPU, float>({n});
+        for (index_t k = 0; k < n; ++k) dinvf.data()[k] = float(dinv.data()[k]);
+      }
+      const double setup = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      ::boba::Vector<CPU, data_t> r = rhs - op * x;
+      const double r0 = ::boba::norm_frobenius(r);
+      const double target = std::max(double(solve3d_2ml_options.tolerance_absolute), double(solve3d_2ml_options.tolerance_relative) * r0);
+      double rn = r0;
+      size_t its = 0, passes = 0;
+      bool done = rn <= target, failed = false;
+      ++mixed_solves;
+      while (!done && passes < mixed_precision_max_passes)
+      {
+        // the correction's right-hand side scaled to unit norm (single-precision range)
+        ::boba::Vector<CPU, float> rf({n});
+        for (index_t k = 0; k < n; ++k) rf.data()[k] = float(r.data()[k] / rn);
+        const double rel = std::max(0.5 * target / rn, mixed_precision_inner_floor);
+        auto inner = float_site_pcg(opf, rf, site_jacobi_preconditioner ? &dinvf : nullptr, rel,
+                                    solve3d_2ml_options.eigen_gmres_max_iterations);
+        its += inner.its; ++passes; ++mixed_passes;
+        if (inner.breakdown && inner.its == 0) { failed = true; break; }
+        data_t* px = x.data(); const float* pd = inner.x.data();
+        for (index_t k = 0; k < n; ++k) px[k] += rn * double(pd[k]);
+        r = rhs - op * x;
+        const double rn_new = ::boba::norm_frobenius(r);
+        if (inner.breakdown || !(rn_new < 0.9 * rn)) { rn = rn_new; failed = rn > target; break; }
+        rn = rn_new;
+        done = rn <= target || inner.energy_stop || inner.its >= solve3d_2ml_options.eigen_gmres_max_iterations;
+      }
+      if (!done && !failed) failed = rn > target;
+      timing_.add_solve(site, size_t(n), its, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+      if (verbose || std::getenv("BOBA_AMEN_MIXED_VERBOSE"))
+        std::cout << "TensorTrainAMENBlock: mixed-precision CG site " << site << ", size " << n << ", passes " << passes
+                  << ", iterations " << its << ", |r|/|r0| " << rn / std::max(r0, 1e-300) << ", float setup " << setup << " s"
+                  << (failed ? " -> double CG" : "") << "\n";
+      if (failed) { ++mixed_fallbacks; return false; }
+      return true;
+    }
+  }
+
   template <execution_space space_local>
   ::boba::Vector<space_local, data_t> solve_coupled_site_system(
     const CoupledSolve3DGMRESOperator<space_local, data_t>& linear_operator,
@@ -2571,11 +2736,17 @@ private:
     vector_t guess = initial_guess;
     if constexpr (space_local == ::boba::execution_space::CPU)
     {
+      if (mixed_precision_site_solve && use_cg_for_coupled_site_solve && linear_operator.scalar_row_factors.empty())
+      {
+        vector_t xm = initial_guess;
+        if (mixed_precision_site_cg(linear_operator, rhs, xm, site)) { BOBA_CALI_END(site_region.c_str()); return xm; }
+        guess = xm;
+      }
       if (use_cg_for_coupled_site_solve && linear_operator.scalar_row_factors.empty())
       {
         const auto t_cg = std::chrono::steady_clock::now();
         const index_t n = rhs.size();
-        vector_t x = initial_guess;
+        vector_t x = guess;
         vector_t r = rhs - linear_operator * x;
         vector_t dinv;
         if (site_jacobi_preconditioner) dinv = site_operator_inverse_diagonal(linear_operator);
