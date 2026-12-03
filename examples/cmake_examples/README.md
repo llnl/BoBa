@@ -2,6 +2,33 @@
 
 The example in this folder demonstrates how a client can set up CMake to integrate BoBa into their code. The test in this folder is a stripped-down variant of one of BoBa's tests, [test_boba_tensor_train.cpp](../tests/test_boba_tensor_train.cpp).
 
+The [`boba_rajaless` build-test miniapp](install_example_boba_rajaless.bash) uses
+the same builder, installation, and run phases as the other scripts. It
+builds BoBa with BLT, Eigen, Umpire, and fmt enabled and camp, RAJA, Kokkos,
+and MPI disabled, then builds and runs the dedicated
+[BoBa rajaless build test](../tests/test_build_boba_rajaless.cpp) against the export. The test
+checks the enabled features and a matrix-vector product.
+Umpire may bring camp transitively; no separate `CAMP_DIR` is required.
+
+```bash
+cd examples/cmake_examples
+BOBA_TPL_FARM=/path/to/tpl/farm ./install_example_boba_rajaless.bash
+```
+
+The farm supplies BLT sources in `tpl/blt`, Eigen's CMake export in
+`install/eigen_cpu/share/eigen3/cmake`, and fmt/Umpire exports in
+`install/{fmt,umpire}_cpu/lib/cmake/{fmt,umpire}`. These dependencies are
+provided externally; the script builds and installs only BoBa. Override
+`BLT_DIR`, `EIGEN_DIR`, `FMT_DIR`, or `UMPIRE_DIR` for other locations.
+`BOBA_RECIPE` defaults to `recipes/boba_build_dane.json`; the script reads
+the CMake and C++ compiler paths from that recipe.
+
+BoBa is installed under `example_boba_rajaless/install/BOBA_cpu`; the shared
+CMake project builds `example_boba_rajaless/example`, which runs with
+`--require-boba-rajaless-build`. The dedicated `cmake_boba_rajaless` CI job exercises
+this flow. The test is also registered in the normal Makefile and
+`ci.yaml`, and CMake discovers it alongside the other `test_*.cpp` files.
+
 ### Step 1: Set BOBA_DIR
 
 We need to set this environment variable to the location of the cloned BoBa repo. It is used by the example installation scripts.

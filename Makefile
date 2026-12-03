@@ -58,6 +58,7 @@ all: \
 	tutorial_7_quantized_tensor_trains \
 	tutorial_8_canonical_polyadic \
 	test_boba_linear_algebra \
+	test_build_boba_rajaless \
 	test_nnmf \
 	test_nnls \
 	test_ttm_norm \
@@ -108,6 +109,18 @@ all: \
 	example_implicit \
 	example_implicit_block \
 	example_eigel
+
+#######################################################
+# BoBa rajaless build test
+#######################################################
+test_build_boba_rajaless: test_build_boba_rajaless${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+test_build_boba_rajaless${NAME_FLAG}.out: test_build_boba_rajaless${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_build_boba_rajaless${NAME_FLAG}.o: ${TESTS_DIR}/test_build_boba_rajaless.cpp ${TESTS_DIR}/common.hpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c ${TESTS_DIR}/test_build_boba_rajaless.cpp -o test_build_boba_rajaless${NAME_FLAG}.o
 
 #######################################################
 # Tutorials

@@ -204,6 +204,23 @@ cmake_boba_cpu:
     - time srun -n 1 ./example_cpu_umpire/example
     - rm -rf example_cpu_umpire
 
+cmake_boba_rajaless:
+  extends:
+    - .shell_cpu
+    - .boba_base
+  stage: build_and_test
+  needs: ["ci_sanity_checks"]
+  script:
+    - ${GCC_VERSION}
+    - ${CMAKE_VERSION}
+    - cd examples/cmake_examples
+    - time srun -n 1 ./install_example_boba_rajaless.bash
+  artifacts:
+    when: always
+    paths:
+      - examples/cmake_examples/example_boba_rajaless/build/BOBA_cpu/CMakeCache.txt
+      - examples/cmake_examples/example_boba_rajaless/CMakeCache.txt
+
 cmake_boba_h100:
   extends:
     - .shell_h100

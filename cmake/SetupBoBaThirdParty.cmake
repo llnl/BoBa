@@ -99,13 +99,13 @@ if ((BOBA_ENABLE_UMPIRE) AND NOT FMT_FOUND)
     message(FATAL_ERROR "FMT_DIR is required if Umpire is enabled.")
 endif()
 #------------------------------------------------------------------------------
-# Camp (needed by RAJA and Umpire)
+# Camp
 #------------------------------------------------------------------------------
-if ((RAJA_DIR OR UMPIRE_DIR) AND NOT CAMP_DIR)
-    message(FATAL_ERROR "CAMP_DIR is required if RAJA_DIR or UMPIRE_DIR is provided.")
+if (BOBA_ENABLE_CAMP AND NOT CAMP_DIR)
+    message(FATAL_ERROR "CAMP_DIR is required when BOBA_ENABLE_CAMP is enabled.")
 endif()
 
-if (CAMP_DIR AND BOBA_ENABLE_CAMP)
+if (BOBA_ENABLE_CAMP)
     if (NOT EXISTS "${CAMP_DIR}")
         message(FATAL_ERROR "Given CAMP_DIR does not exist: ${CAMP_DIR}")
     endif()
