@@ -1689,7 +1689,9 @@ struct TensorTrainMatrix
           auto [rank_this_right, rank_in_right] = ranks_right_view.multiindex(rank_right);
           auto local_bandwidth = bandwidth_view({rank_this_left, 0, rank_this_right});
 
-          double sum = 0.0;
+          // Preserve the scalar type during contraction: complex Hermitian operators
+          // generally produce complex vectors, including in eigensolver residuals.
+          data_t sum{};
           auto kmin = mod(max((common + row) - local_bandwidth, common), common);
           auto kmax = mod(min((common + row) + local_bandwidth, 2 * common - 1), common);
           for (auto kp = kmin; kp <= kmax; kp++)

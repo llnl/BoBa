@@ -2,6 +2,11 @@
 
 
 FILE(GLOB boba_examples example_*.cpp)
+# DMRG eigen uses the same CPU/Eigen local solvers as test_lobpcg; keep its build
+# availability consistent with the Makefile target and ci.yaml backend skips.
+if(NOT BOBA_ENABLE_EIGEN OR BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
+  filter_regex(EXCLUDE "example_dmrg_eig" boba_examples ${boba_examples})
+endif()
 if(BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
 
 endif()

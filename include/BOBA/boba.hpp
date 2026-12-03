@@ -93,6 +93,7 @@
 #include "BOBA/linear_algebra/LU.hpp"
 #include "BOBA/linear_algebra/QR.hpp"
 #include "BOBA/linear_algebra/SVD.hpp"
+#include "BOBA/linear_algebra/HermitianEigen.hpp"
 #include "BOBA/linear_algebra/CUR.hpp"
 #include "BOBA/linear_algebra/Cholesky.hpp"
 #include "BOBA/linear_algebra/nnls.hpp"
@@ -140,10 +141,12 @@
 
 // Solvers
 #include "BOBA/Krylov/Krylov.hpp"
+#include "BOBA/linear_algebra/LOBPCG.hpp"
 #include "BOBA/TensorTrain/DMRGCross.hpp"
 #include "BOBA/TensorTrain/TensorTrainSolver_utilities.hpp"
 #include "BOBA/TensorTrain/BCOOTensor_kernels.hpp"
 #include "BOBA/TensorTrain/TensorTrainAMEN.hpp"
 #include "BOBA/TensorTrain/TensorTrainAMENBlock.hpp"
 #include "BOBA/TensorTrain/TensorTrainDMRG.hpp"
+#include "BOBA/TensorTrain/TensorTrainDMRGEigen.hpp"
 // clang-format on

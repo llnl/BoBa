@@ -2,6 +2,11 @@
 
 
 FILE(GLOB boba_tests test_*.cpp)
+# LOBPCG currently exposes host-only callbacks and requires the Eigen decompositions.
+# Exclude the source before creating targets when those solver APIs are unavailable.
+if(NOT BOBA_ENABLE_EIGEN OR BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
+  filter_regex(EXCLUDE "test_lobpcg" boba_tests ${boba_tests})
+endif()
 if(BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
   filter_regex(EXCLUDE "test_add_reduce" boba_tests ${boba_tests})
   filter_regex(EXCLUDE "test_cp" boba_tests ${boba_tests})

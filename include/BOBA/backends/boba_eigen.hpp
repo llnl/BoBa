@@ -12,6 +12,7 @@
 #include <unsupported/Eigen/IterativeSolvers>
 #endif
 
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -184,6 +185,43 @@ namespace detail
 {
 
 #ifdef BOBA_ENABLE_EIGEN
+
+/**
+ * @brief Factor a Hermitian matrix into ascending eigenvalues and orthonormal columns.
+ * Solver-facing storage remains BoBa Matrix/Vector. The const Eigen map borrows
+ * input storage only for this call; the factorization uses an owned Hermitian copy.
+ */
+template <typename data_t>
+void factor_hermitian_eigen(
+  const Matrix<execution_space::CPU, data_t>& input,
+  Matrix<execution_space::CPU, data_t>& eigenvectors,
+  Vector<execution_space::CPU, real_type_t<data_t>>& eigenvalues)
+{
+  using EigenMatrix = Eigen::Matrix<data_t, Eigen::Dynamic, Eigen::Dynamic>;
+  const auto matrix = get_const_eigen_map(input);
+  if (input.rows() == 0 || input.rows() != input.cols() || !matrix.allFinite())
+  {
+    throw std::invalid_argument("Hermitian eigendecomposition requires a finite nonempty square matrix");
+  }
+
+  // Projected operators can lose exact symmetry through contraction roundoff.
+  // Use both triangles; Hermiticity of the original operator remains a precondition.
+  // Averaging with the adjoint also removes imaginary diagonal roundoff for complex
+  // input. SelfAdjointEigenSolver then returns real eigenvalues in algebraic order.
+  const EigenMatrix symmetric = (matrix + matrix.adjoint()) * real_type_t<data_t>(0.5);
+  Eigen::SelfAdjointEigenSolver<EigenMatrix> solver(symmetric);
+  if (solver.info() != Eigen::Success || !solver.eigenvalues().allFinite())
+  {
+    throw std::runtime_error("Hermitian eigendecomposition failed");
+  }
+
+  // Publish owned BoBa factors after a successful solve. No returned object refers
+  // to the temporary Eigen matrix or the eigensolver's internal storage.
+  eigenvectors.resize(input.sizes());
+  eigenvalues.resize({input.rows()});
+  get_eigen_map(eigenvectors) = solver.eigenvectors();
+  get_eigen_map(eigenvalues) = solver.eigenvalues();
+}
 
 /**
  * @brief Solves a linear system with Eigen's restarted GMRES implementation.
@@ -661,6 +699,23 @@ void factor_svd_eigen(
 }
 
 #else
+
+/**
+ * @brief Report that Hermitian eigendecomposition requires the Eigen backend.
+ * Keep the backend signature available for template lookup in Eigen-disabled
+ * builds, matching the other decomposition stubs. Calling it is a runtime error.
+ */
+template <typename data_t>
+void factor_hermitian_eigen(
+  const Matrix<execution_space::CPU, data_t>& input,
+  Matrix<execution_space::CPU, data_t>& eigenvectors,
+  Vector<execution_space::CPU, real_type_t<data_t>>& eigenvalues)
+{
+  ::boba::detail::ignore(input);
+  ::boba::detail::ignore(eigenvectors);
+  ::boba::detail::ignore(eigenvalues);
+  boba_error("factor_hermitian_eigen requires Eigen.");
+}
 
 /**
  * @brief Reports that Eigen GMRES support is unavailable.

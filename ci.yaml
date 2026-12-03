@@ -11,6 +11,70 @@
     tutorial_inputs_and_debugging:
       skip: []
 
+  test_lobpcg:
+    # Both scalar types run inside this executable: known spectra, repeated states,
+    # preconditioning, zero-update exits, dense fallback, and invalid inputs.
+    test_lobpcg_real_and_complex:
+      skip: [cuda, hip]
+
+  example_dmrg_eig:
+    # Sweep width and number of states are independent. Coupling makes the target
+    # states nonseparable, so success requires more than independent 1D eigensolves.
+    dmrg_eig_two_site_single:
+      inputs: "--coupled"
+      skip: [cuda, hip]
+    dmrg_eig_two_site_block:
+      inputs: "--states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_two_site_reverse_sweep:
+      # Four-mode block coverage. This small dense case can converge on a forward
+      # pass; --edge_cases below explicitly requires backward sweeps to be exercised.
+      inputs: "--dimension 4 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_one_site_single:
+      # Scalar one-site updates cannot grow bonds without enrichment.
+      inputs: "--sites 1 --coupled --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_one_site_block:
+      # Moving the state index allows block one-site updates to adapt their ranks.
+      inputs: "--sites 1 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_iterative_single:
+      # --iterative must produce at least one LOBPCG call; small local fallbacks remain valid.
+      inputs: "--iterative --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_iterative_block:
+      inputs: "--iterative --sites 1 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_complex_block:
+      # Complex block coverage for conjugate projections and state-index transfers.
+      inputs: "--complex --sites 1 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_complex_iterative:
+      inputs: "--complex --iterative --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_repeated_eigenspace:
+      # Ground state plus the complete three-dimensional first excited eigenspace.
+      inputs: "--states 4 --sites 1 --degenerate"
+      skip: [cuda, hip]
+    dmrg_eig_residual_truncation:
+      # Select ranks from local eigen-residuals rather than discarded singular-value energy.
+      inputs: "--states 3 --coupled --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_rank_limit:
+      # An intentional nonconvergence case: report failure while honoring the rank cap.
+      inputs: "--coupled --capped"
+      skip: [cuda, hip]
+    dmrg_eig_single_mode:
+      # All states of one complex physical mode: no internal bond or SVD transfer exists.
+      inputs: "--dimension 1 --states 4 --complex"
+      skip: [cuda, hip]
+    dmrg_eig_initial_and_invalid_inputs:
+      # Covers stagnation/enrichment, restart, and invalid options. Short local solves
+      # also force multiple sweeps with residual truncation, checking the reverse path.
+      inputs: "--edge_cases"
+      skip: [cuda, hip]
+
   tutorial_0_objects_loops:
     tutorial_0_objects_loops:
       skip: []

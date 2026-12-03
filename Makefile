@@ -81,6 +81,7 @@ all: \
 	test_reductions \
 	test_matrix_norms \
 	test_krylov \
+	test_lobpcg \
 	test_preconditioner \
 	test_tensor_train_matrix \
 	test_quantized_tensor_train_matrix \
@@ -103,11 +104,38 @@ all: \
 	test_orthogonalize \
 	test_sum_and_round \
 	test_static_views \
+	example_dmrg_eig \
 	example_explicit \
 	example_explicit_burgers \
 	example_implicit \
 	example_implicit_block \
 	example_eigel
+
+#######################################################
+# CPU Hermitian eigensolvers
+#######################################################
+# These targets enter `all`, but their solver APIs currently require CPU/Eigen.
+# Match the backend exclusions in CMake and ci.yaml so GPU builds skip them cleanly.
+ifdef BOBA_CPU
+test_lobpcg: test_lobpcg${NAME_FLAG}.out
+
+test_lobpcg${NAME_FLAG}.out: test_lobpcg${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_lobpcg${NAME_FLAG}.o: ${TESTS_DIR}/test_lobpcg.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+
+example_dmrg_eig: example_dmrg_eig${NAME_FLAG}.out
+
+example_dmrg_eig${NAME_FLAG}.out: example_dmrg_eig${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+example_dmrg_eig${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_dmrg_eig.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+else
+test_lobpcg example_dmrg_eig:
+	echo "Skipping $@${NAME_FLAG}.out (CPU/Eigen only)"
+endif
 
 #######################################################
 # Tutorials
