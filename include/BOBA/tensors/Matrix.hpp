@@ -402,26 +402,40 @@ struct Matrix : Tensor<2, space, _data_t>
   // -------------------------------------------------------------------------------------
 
   /**
-   * \brief
-   * Overwrite this Matrix with its transpose
+   * @brief Overwrites this Matrix with its transpose.
+   * @tparam force_naive Use the copy-based implementation instead of the CUDA kernel.
+   * @note The CUDA kernel preserves storage for square matrices. Rectangular matrices
+   *       and other execution spaces use the copy-based implementation.
    */
 
+  template<bool force_naive = false>
   void transpose_in_place()
   {
     BOBA_CALI_OBJECT_MARK
+
+    constexpr bool use_cuda = boba_cuda_enabled() and (space == execution_space::CUDA);
+    if constexpr (use_cuda and not(force_naive))
+    {
+      if (rows() == cols())
+      {
+        ::boba::detail::matrix_transpose_inplace(this->data(), rows(), cols());
+        return;
+      }
+    }
 
     Matrix temp = this->transpose();
     *this = temp;
   }
 
   /**
-   * \brief
-   * Overwrite this Matrix with its conjugate transpose
+   * @brief Overwrites this Matrix with its conjugate transpose.
+   * @tparam force_naive Use the copy-based transpose implementation.
    */
 
+  template<bool force_naive = false>
   void conjugate_transpose_in_place()
   {
-    transpose_in_place();
+    transpose_in_place<force_naive>();
     if constexpr (not(std::is_same_v<data_t, real_data_t>))
     {
       complex_conjugate_in_place(*this);

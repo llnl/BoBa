@@ -450,6 +450,44 @@
     test_SparseTensor_functions:
       skip: []
 
+  benchmark_matrix_transpose:
+    matrix_transpose_square:
+      inputs: "--rows 64 --cols 64"
+      skip: []
+    matrix_transpose_unaligned:
+      inputs: "--rows 31 --cols 33"
+      skip: []
+    matrix_transpose_single_tile:
+      inputs: "--rows 32 --cols 32"
+      skip: []
+    matrix_transpose_partial_tile:
+      inputs: "--rows 31 --cols 31"
+      skip: []
+    matrix_transpose_partial_tile_pair:
+      inputs: "--rows 33 --cols 33"
+      skip: []
+    matrix_transpose_multiple_tile_pairs:
+      inputs: "--rows 65 --cols 65 --timing --repetitions 2"
+      skip: []
+    matrix_transpose_tall:
+      inputs: "--rows 65 --cols 7"
+      skip: []
+    matrix_transpose_wide:
+      inputs: "--rows 7 --cols 65"
+      skip: []
+    matrix_transpose_single_row:
+      inputs: "--rows 1 --cols 65"
+      skip: []
+    matrix_transpose_single_column:
+      inputs: "--rows 65 --cols 1"
+      skip: []
+    matrix_transpose_scalar:
+      inputs: "--rows 1 --cols 1"
+      skip: []
+    matrix_transpose_timing:
+      inputs: "--rows 31 --cols 65 --timing --repetitions 3"
+      skip: []
+
   test_matrix_norms:
     test_matrix_norms:
       inputs: "--rows 8 --cols 9"

@@ -770,6 +770,107 @@ inline data_t matrix_one_norm(const data_t* matrix, index_t rows, index_t cols)
   return result;
 }
 
+#ifdef BOBA_CUDA
+template <typename data_t, typename index_t>
+__global__ void kernel_matrix_transpose_inplace(data_t* input, index_t rows, index_t cols)
+{
+  //
+  // Assume rows == cols
+  //
+
+  auto tid = threadIdx.x;
+  auto bid = blockIdx.x;
+
+  auto block_rows = (rows + 32 - 1) / 32;
+  auto block_cols = (cols + 32 - 1) / 32;
+
+  //
+  // Invert triangular indexing to find the assigned block
+  //
+  auto block_row = static_cast<int>((boba::sqrt(1.0 + 8.0 * static_cast<double>(bid)) - 1.0) / 2.0);
+  auto block_col = bid - ((block_row + 1) * block_row) / 2;
+
+  auto is_diagonal_block = block_row == block_col;
+
+  auto local_row = tid % 32;
+  auto local_col = tid / 32;
+
+  //
+  // Read inputs coalesced
+  //
+
+  __shared__ data_t tile[32][33];
+  __shared__ data_t tile_trans[32][33];
+
+  // Read in (bi, bj)
+  auto global_row = local_row + block_row * 32;
+  auto global_col = local_col + block_col * 32;
+
+  auto is_valid_input = (global_row < rows) && (global_col < cols);
+  auto id = global_row + rows * global_col;
+  if(is_valid_input)
+  {
+    tile[local_row][local_col] = input[id];
+  }
+
+  // Read in (bj, bi)
+  auto global_load_transpose_row = local_row + block_col * 32;
+  auto global_load_transpose_col = local_col + block_row * 32;
+  auto load_id_transpose = global_load_transpose_row + rows * global_load_transpose_col;
+  auto is_transpose_valid_input = (global_load_transpose_row < rows) && (global_load_transpose_col < cols);
+  if(is_transpose_valid_input and not(is_diagonal_block))
+  {
+    tile_trans[local_row][local_col] = input[load_id_transpose];
+  }
+
+  //
+  // Transpose tiles
+  //
+  __syncthreads();
+
+  if(is_valid_input and not(is_diagonal_block))
+  {
+    input[id] = tile_trans[local_col][local_row];
+  }
+  if(is_transpose_valid_input)
+  {
+    input[load_id_transpose] = tile[local_col][local_row];
+  }
+}
+#endif
+
+template <typename data_t, typename index_t>
+inline void matrix_transpose_inplace(data_t* matrix, index_t rows, index_t cols)
+{
+#ifdef BOBA_CUDA
+  size_t shared_memory_bytes = 0;
+  cudaStream_t stream = 0;
+  static constexpr size_t block_size0 = 1024;
+  auto block_rows = (rows + 32 - 1) / 32;
+  auto block_cols = (cols + 32 - 1) / 32;
+
+  boba_always_assert_equal(rows, cols, "Rectangular matrices not supported");
+  if(rows * cols == 0)
+  {
+    return;
+  }
+
+  auto smaller_value = boba::min(block_rows, block_cols);
+  auto larger_value = boba::max(block_rows, block_cols);
+
+  const index_t grid_size = ( smaller_value * (smaller_value + 1)) / 2 + smaller_value * (larger_value - smaller_value);
+  void* args[] = {(void*)&matrix, (void*)&rows, (void*)&cols};
+  cuda_assert(cudaLaunchKernel(
+    (const void*)kernel_matrix_transpose_inplace<data_t, index_t>,
+    dim3(grid_size),
+    dim3(block_size0),
+    args,
+    shared_memory_bytes,
+    stream));
+#else
+  ::boba::detail::ignore(matrix, rows, cols);
+#endif
+}
 
 } // namespace detail
 } // namespace boba

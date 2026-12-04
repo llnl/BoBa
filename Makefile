@@ -29,7 +29,7 @@ include ${BOBA_TOP_DIR}/Makefile_boba
 
 .PHONY: all benchmarks clean cleanfiles install style style-check
 
-benchmarks: test_matrix_norms benchmark_norm_frobenius benchmark_unary_sum_reduce
+benchmarks: test_matrix_norms benchmark_norm_frobenius benchmark_unary_sum_reduce benchmark_matrix_transpose
 
 install:
 	mkdir -p ${PREFIX} && /bin/cp -Rp include ${PREFIX}
@@ -84,6 +84,7 @@ all: \
 	test_matrix_norms \
 	benchmark_norm_frobenius \
 	benchmark_unary_sum_reduce \
+	benchmark_matrix_transpose \
 	test_krylov \
 	test_lobpcg \
 	test_preconditioner \
@@ -599,6 +600,16 @@ benchmark_unary_sum_reduce${NAME_FLAG}.out: benchmark_unary_sum_reduce${NAME_FLA
 	${LINK} -o $@ $^ ${LIBS}
 
 benchmark_unary_sum_reduce${NAME_FLAG}.o: ${BENCHMARKS_DIR}/unary_sum_reduce/benchmark_unary_sum_reduce.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $(abspath $<) -o $@
+
+###############################
+benchmark_matrix_transpose: benchmark_matrix_transpose${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+benchmark_matrix_transpose${NAME_FLAG}.out: benchmark_matrix_transpose${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+benchmark_matrix_transpose${NAME_FLAG}.o: ${BENCHMARKS_DIR}/matrix_transpose/benchmark_matrix_transpose.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c $(abspath $<) -o $@
 
 ###############################
