@@ -2,7 +2,7 @@
 
 Run the CUDA sweep from the repository root with
 `./examples/benchmarks/matrix_norms/benchmark_matrix_norms.bash`.
-Results are written to `results/matrix_norms` by default.
+Results are written to `examples/benchmarks/matrix_norms/results` by default.
 
 Build with `make test_matrix_norms BOBA_CI=1`. The executable suffix follows the selected backend, such as `test_matrix_norms_cpu.out`.
 

@@ -13,4 +13,4 @@ cmake_dependent_option(BOBA_ENABLE_COVERAGE "Enable coverage (only supported wit
 cmake_dependent_option(BOBA_ENABLE_TESTS "Build tests" On "ENABLE_TESTS" Off)
 cmake_dependent_option(BOBA_ENABLE_EXAMPLES "Build simple examples" On "ENABLE_EXAMPLES" off)
 cmake_dependent_option(BOBA_ENABLE_TUTORIALS "Build simple examples" On "ENABLE_TUTORIALS" off)
-cmake_dependent_option(BOBA_ENABLE_BENCHMARKS "Build benchmarks" On "ENABLE_BENCHMARKS" Off)
+option(BOBA_ENABLE_BENCHMARKS "Build BoBa benchmarks" "${ENABLE_BENCHMARKS}")

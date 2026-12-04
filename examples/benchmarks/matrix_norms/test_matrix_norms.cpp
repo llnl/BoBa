@@ -1,5 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+/**
+ * @file
+ * @brief Matrix norm scaling study. Run commands from the repository root.
+ *
+ * 1. Compilation (on a supported CUDA host):
+ * @code{.sh}
+ * make test_matrix_norms BOBA_CUDA=1 -j 20
+ * @endcode
+ * For CPU checks, use make test_matrix_norms BOBA_CI=1.
+ *
+ * 2. Run the CUDA sweep over row/column sizes 1, 10, ..., 10000000:
+ * @code{.sh}
+ * BOBA_MATRIX_NORMS_MAX_ELEMENTS=100000000 BOBA_MATRIX_NORMS_REPETITIONS=10 \
+ *   examples/benchmarks/matrix_norms/benchmark_matrix_norms.bash
+ * @endcode
+ * Shapes above the element cap are skipped. The runner builds the selected CUDA
+ * executable and records per-shape logs under matrix_norms/results/logs/.
+ * A small CPU run is:
+ * @code{.sh}
+ * ./test_matrix_norms_cpu.out --rows 1024 --cols 1024 --timing --repetitions 50
+ * @endcode
+ *
+ * 3. Postprocessing requires Python 3 and Matplotlib. The sweep command above
+ * automatically extracts timings from the logs, writes matrix_norms_timings.csv,
+ * and generates the plots; no separate postprocessing command is needed.
+ *
+ * 4. Images are in examples/benchmarks/matrix_norms/results/:
+ * matrix_one_norm.png, matrix_inf_norm.png, and frobenius_norm.png.
+ * Pass an output directory to the runner to change the result location.
+ */
+
 #include "../../tests/common.hpp"
 
 #include <algorithm>

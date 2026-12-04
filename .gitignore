@@ -36,6 +36,7 @@ __pycache__
 tpl_source
 build
 install
+examples/benchmarks/*/results/
 CAL_LIB
 
 # other 
@@ -54,6 +55,7 @@ gpucore*
 .clangd
 caliper_lib_path*
 hdf5_lib_path*
+*.csv
 
 # bibtex cruft
 *.4ct

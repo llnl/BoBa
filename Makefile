@@ -27,7 +27,9 @@ include ${BOBA_TOP_DIR}/Makefile_boba
 
 ###############################
 
-.PHONY: all clean cleanfiles install style style-check
+.PHONY: all benchmarks clean cleanfiles install style style-check
+
+benchmarks: test_matrix_norms benchmark_norm_frobenius benchmark_unary_sum_reduce
 
 install:
 	mkdir -p ${PREFIX} && /bin/cp -Rp include ${PREFIX}
@@ -80,6 +82,8 @@ all: \
 	test_abstractions \
 	test_reductions \
 	test_matrix_norms \
+	benchmark_norm_frobenius \
+	benchmark_unary_sum_reduce \
 	test_krylov \
 	test_lobpcg \
 	test_preconditioner \
@@ -576,6 +580,26 @@ test_sparse_contraction_benchmark${NAME_FLAG}.out: test_sparse_contraction_bench
 
 test_sparse_contraction_benchmark${NAME_FLAG}.o: ${TESTS_DIR}/test_sparse_contraction_benchmark.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c ${TESTS_DIR}/test_sparse_contraction_benchmark.cpp -o test_sparse_contraction_benchmark${NAME_FLAG}.o
+
+###############################
+benchmark_norm_frobenius: benchmark_norm_frobenius${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+benchmark_norm_frobenius${NAME_FLAG}.out: benchmark_norm_frobenius${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+benchmark_norm_frobenius${NAME_FLAG}.o: ${BENCHMARKS_DIR}/norm_frobenius/benchmark_norm_frobenius.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $(abspath $<) -o $@
+
+###############################
+benchmark_unary_sum_reduce: benchmark_unary_sum_reduce${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+benchmark_unary_sum_reduce${NAME_FLAG}.out: benchmark_unary_sum_reduce${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+benchmark_unary_sum_reduce${NAME_FLAG}.o: ${BENCHMARKS_DIR}/unary_sum_reduce/benchmark_unary_sum_reduce.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $(abspath $<) -o $@
 
 ###############################
 test_matrix_norms: test_matrix_norms${NAME_FLAG}.out

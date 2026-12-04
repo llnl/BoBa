@@ -8,7 +8,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"
 
-output_dir="${1:-results/matrix_norms}"
+output_dir="${1:-$repo_root/examples/benchmarks/matrix_norms/results}"
 max_elements="${BOBA_MATRIX_NORMS_MAX_ELEMENTS:-100000000}"
 repetitions="${BOBA_MATRIX_NORMS_REPETITIONS:-10}"
 jobs="${BOBA_MATRIX_NORMS_JOBS:-20}"
