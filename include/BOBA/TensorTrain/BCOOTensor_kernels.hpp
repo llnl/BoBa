@@ -226,7 +226,7 @@ Tensor<3, space, data_t> bfun3(
   using Stride = Eigen::OuterStride<>;
   using EIndex = Eigen::Index;
   auto xPhi2 = tensor_contraction<1>(
-    {"rx1", "m", "rx2"}, x, {"rx2", "ra2", "ry2"}, Phi2, {"rx1", "m", "ra2", "ry2"});
+    {'a', 'm', 'b'}, x, {'b', 'c', 'd'}, Phi2, {'a', 'm', 'c', 'd'});
   const auto X1 = static_cast<EIndex>(xPhi2.sizes(0));
   const auto M = static_cast<EIndex>(xPhi2.sizes(1));
   const auto R2 = static_cast<EIndex>(xPhi2.sizes(2));
@@ -269,7 +269,7 @@ Tensor<3, space, data_t> bfun3(
     On.noalias() += Anm * Y[m];
   }
   return tensor_contraction<2>(
-    {"ry1", "rx1", "ra1"}, Phi1, {"ra1", "n", "rx1", "ry2"}, AxPhi2, {"ry1", "n", "ry2"});
+    {'e', 'a', 'f'}, Phi1, {'f', 'n', 'a', 'd'}, AxPhi2, {'e', 'n', 'd'});
 #endif
 }
 

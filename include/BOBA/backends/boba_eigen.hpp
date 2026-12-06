@@ -407,7 +407,7 @@ void factor_qr_eigen(
     static_cast<Eigen::Index>(matrix_Q.cols()));
   Qmap = eigen_qr.householderQ() * Qmap;
 
-  EigenMatrix QR = eigen_qr.matrixQR();
+  const auto& QR = eigen_qr.matrixQR();
 
   BOBA_CALI_SWITCH("form_Q", "set_R");
   matrix_R.resize({ranks, qcols});

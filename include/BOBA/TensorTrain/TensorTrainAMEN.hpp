@@ -175,7 +175,7 @@ struct TensorTrainAMEN
           {
             auto crz_prev = crz.cores[i - 1];
             crz.cores[i - 1] = ::boba::tensor_contraction<1>(
-              {"rzm1", "n", "rz"}, crz_prev, {"k", "rz"}, rv, {"rzm1", "n", "k"});
+              {'S', 'n', 'R'}, crz_prev, {'k', 'R'}, rv, {'S', 'n', 'k'});
           }
           crz.cores[i] = boba::reshape_from_matrix<3>(crznew.transpose(), {rznew, cry.sizes(i), current_z_right_rank});
           checkpoint();
@@ -200,7 +200,7 @@ struct TensorTrainAMEN
         auto cr2 = crx.cores[i - 1];
 
         auto new_cr2mat = ::boba::tensor_contraction<1>(
-          {"rxm1", "n", "rx"}, cr2, {"k", "rx"}, rv, {"rxm1", "n", "k"});
+          {'L', 'n', 'J'}, cr2, {'k', 'J'}, rv, {'L', 'n', 'k'});
 
         checkpoint();
         auto curnorm = ::boba::norm_frobenius(new_cr2mat);
@@ -272,15 +272,15 @@ struct TensorTrainAMEN
 
           checkpoint();
           auto Bsol_prev = boba::tensor_contraction<3>(
-            {"rx", "rx_", "n", "n_", "rxp1", "rxp1_"}, phi1A1phi2, {"rx_", "n_", "rxp1_"}, sol_prev, {"rx", "n", "rxp1"});
+            {'J', 'K', 'n', 'C', 'M', 'N'}, phi1A1phi2, {'K', 'C', 'N'}, sol_prev, {'J', 'n', 'M'});
 
           res_prev = ::boba::norm_difference_frobenius(boba::flatten(Bsol_prev), rhs_flat);
           res_prev /= norm_rhs;
 
           boba::permute(
-            {"rx", "rx_", "n", "n_", "rxp1", "rxp1_"},
+            {'J', 'K', 'n', 'C', 'M', 'N'},
             phi1A1phi2,
-            {"rx", "n", "rxp1", "rx_", "n_", "rxp1_"});
+            {'J', 'n', 'M', 'K', 'C', 'N'});
 
           checkpoint();
           auto B_rows = phi1A1phi2.sizes(0) * phi1A1phi2.sizes(1) * phi1A1phi2.sizes(2);
@@ -478,14 +478,14 @@ struct TensorTrainAMEN
               auto v_expand = boba::concatenate_columns(v, zeros);
 
               auto v_temp = boba::tensor_contraction<1>(
-                {"row", "k"}, v_expand, {"col^T", "k"}, rv, {"row", "col^T"});
+                {'I', 'k'}, v_expand, {'B', 'k'}, rv, {'I', 'B'});
               checkpoint();
               v = boba::reshape_to_matrix(v_temp, v_temp.sizes());
             }
             else
             {
               auto v_temp = boba::tensor_contraction<1>(
-                {"row", "k"}, v, {"col^T", "k"}, rv, {"row", "col^T"});
+                {'I', 'k'}, v, {'B', 'k'}, rv, {'I', 'B'});
               v = boba::reshape_to_matrix(v_temp, v_temp.sizes());
             }
             checkpoint();
@@ -496,7 +496,7 @@ struct TensorTrainAMEN
 
           checkpoint();
           auto v_new = boba::tensor_contraction<1>(
-            {"rxp1", "?"}, v, {"rxp1", "np1", "rxp2"}, cr2, {"?", "np1", "rxp2"});
+            {'M', '?'}, v, {'M', 'D', 'O'}, cr2, {'?', 'D', 'O'});
 
           v = boba::reshape_to_matrix(v_new, {v_new.sizes(0), v_new.sizes(1) * v_new.sizes(2)});
 
@@ -703,27 +703,27 @@ private:
     if (contract_right_first)
     {
       auto Aphi2 = ::boba::tensor_contraction<1>(
-        {"ra", "row", "col", "rap1"}, A_core,
-        {"rxp1", "rap1", "rxp1_"}, phia_ip1,
-        {"ra", "row", "col", "rxp1", "rxp1_"});
+        {'G', 'I', 'A', 'H'}, A_core,
+        {'M', 'H', 'N'}, phia_ip1,
+        {'G', 'I', 'A', 'M', 'N'});
 
       checkpoint();
       return ::boba::tensor_contraction<1>(
-        {"rx", "rx_", "ra"}, phia_i,
-        {"ra", "row", "col", "rxp1", "rxp1_"}, Aphi2,
-        {"rx", "rx_", "row", "col", "rxp1", "rxp1_"});
+        {'J', 'K', 'G'}, phia_i,
+        {'G', 'I', 'A', 'M', 'N'}, Aphi2,
+        {'J', 'K', 'I', 'A', 'M', 'N'});
     }
 
     auto phi1A1 = ::boba::tensor_contraction<1>(
-      {"rx", "rx_", "ra"}, phia_i,
-      {"ra", "row", "col", "rap1"}, A_core,
-      {"rx", "rx_", "row", "col", "rap1"});
+      {'J', 'K', 'G'}, phia_i,
+      {'G', 'I', 'A', 'H'}, A_core,
+      {'J', 'K', 'I', 'A', 'H'});
 
     checkpoint();
     return ::boba::tensor_contraction<1>(
-      {"rx", "rx_", "row", "col", "rap1"}, phi1A1,
-      {"rxp1", "rap1", "rxp1_"}, phia_ip1,
-      {"rx", "rx_", "row", "col", "rxp1", "rxp1_"});
+      {'J', 'K', 'I', 'A', 'H'}, phi1A1,
+      {'M', 'H', 'N'}, phia_ip1,
+      {'J', 'K', 'I', 'A', 'M', 'N'});
   }
 
   template <execution_space space>
@@ -735,11 +735,11 @@ private:
     BOBA_CALI_MARK
     checkpoint();
     auto phizyy1 = boba::tensor_contraction<1>(
-      {"rz", "ry", "one"}, phizy_i, {"ry", "n", "ryp1"}, y1, {"rz", "one", "n", "ryp1"});
+      {'R', 'P', 'E'}, phizy_i, {'P', 'n', 'Q'}, y1, {'R', 'E', 'n', 'Q'});
 
     checkpoint();
     auto crzy = boba::tensor_contraction<1>(
-      {"rz", "one", "n", "ryp1"}, phizyy1, {"ryp1", "one_", "rzp1"}, phizy_ip1, {"rz", "one", "n", "one_", "rzp1"});
+      {'R', 'E', 'n', 'Q'}, phizyy1, {'Q', 'F', 'T'}, phizy_ip1, {'R', 'E', 'n', 'F', 'T'});
 
     // crzy(rz, n, rzp1)
     auto crzy_final = reshape<3>(crzy, {crzy.sizes(0), crzy.sizes(2), crzy.sizes(4)});

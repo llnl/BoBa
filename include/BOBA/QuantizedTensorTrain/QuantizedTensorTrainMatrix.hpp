@@ -645,9 +645,9 @@ struct QuantizedTensorTrainMatrix
 
       auto new_core =
         tensor_reduction<2>(
-          {"l", "row", "col", "r"},
+          {'l', 'D', 'A', 'r'},
           this->cores[0_z],
-          {"row", "col"});
+          {'D', 'A'});
 
       this->cores[0_z] =
         reshape<4>(new_core, {1_z, core_rows(0_z), core_cols(0_z), 1_z});
@@ -679,7 +679,7 @@ struct QuantizedTensorTrainMatrix
       checkpoint();
       this->cores[d + 1_z] =
         boba::tensor_contraction<1>(
-          {"k", "l"}, qr.R, {"l", "row", "col", "r"}, this->cores[d + 1_z], {"k", "row", "col", "r"});
+          {'k', 'l'}, qr.R, {'l', 'D', 'A', 'r'}, this->cores[d + 1_z], {'k', 'D', 'A', 'r'});
     }
 
     checkpoint();
@@ -713,9 +713,9 @@ struct QuantizedTensorTrainMatrix
 
       auto new_core =
         tensor_reduction<2>(
-          {"l", "row", "col", "r"},
+          {'l', 'D', 'A', 'r'},
           this->cores[0_z],
-          {"row", "col"});
+          {'D', 'A'});
 
       this->cores[0_z] =
         reshape<4>(new_core, {1_z, core_rows(0_z), core_cols(0_z), 1_z});
@@ -763,7 +763,7 @@ struct QuantizedTensorTrainMatrix
       checkpoint();
       this->cores[d - 1_z] =
         boba::tensor_contraction<1>(
-          {"l", "row", "col", "k"}, this->cores[d - 1_z], {"k", "r"}, svd.U, {"l", "row", "col", "r"});
+          {'l', 'D', 'A', 'k'}, this->cores[d - 1_z], {'k', 'r'}, svd.U, {'l', 'D', 'A', 'r'});
     }
 
     checkpoint();
@@ -846,7 +846,7 @@ struct QuantizedTensorTrainMatrix
       }
 
       auto temporary = tensor_contraction<1>(
-        {"ml", "row", "col", "mr"}, this->cores[d], {"l", "col", "r"}, input.cores[d], {"ml", "l", "row", "mr", "r"});
+        {'B', 'D', 'A', 'C'}, this->cores[d], {'l', 'A', 'r'}, input.cores[d], {'B', 'l', 'D', 'C', 'r'});
 
       output.cores[d] = reshape<3>(temporary, {new_ranks_left, new_rows, new_ranks_right});
     }

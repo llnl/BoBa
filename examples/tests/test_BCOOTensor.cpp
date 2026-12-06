@@ -164,7 +164,7 @@ void test_kernels(bool& check)
     // One core of a TT-matrix/TT-vector product, against the COO contraction.
     const auto coo = boba::convert_to_SparseTensor(bcoo);
     auto expected = boba::tensor_contraction<1>(
-      {"ml", "row", "col", "mr"}, coo, {"l", "col", "r"}, x, {"ml", "l", "row", "mr", "r"});
+      {'a', 'i', 'j', 'b'}, coo, {'l', 'j', 'r'}, x, {'a', 'l', 'i', 'b', 'r'});
     const auto product = boba::matrix_core_vector_core_product(bcoo, x);
     const auto expected_core = boba::reshape<3>(expected, product.sizes());
     pass_or_fail(check, boba::norm_difference_frobenius(product, expected_core) / boba::norm_frobenius(expected_core), 1e-13);

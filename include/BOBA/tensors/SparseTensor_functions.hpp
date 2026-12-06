@@ -552,11 +552,11 @@ void permute(
  * \param sparse Sparse tensor to permute.
  * \param permuted_indices Labels describing the desired output mode order.
  */
-template <execution_space space, size_t dimension, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <execution_space space, size_t dimension, typename data_t, bool force_naive = false>
 void permute(
-  const Array<DimLabel_t, dimension>& original_indices,
+  const Array<char, dimension>& original_indices,
   SparseTensor<dimension, space, data_t>& sparse,
-  const Array<DimLabel_t, dimension>& permuted_indices)
+  const Array<char, dimension>& permuted_indices)
 {
   Array<index_t, dimension> permutations;
   for (size_t d = 0; d < dimension; d++)
@@ -869,11 +869,11 @@ SparseTensor<dimension_A - reductions, space, data_t> tensor_reduction(
  * \param final_labels Labels describing the desired output mode order.
  * \return Sparse tensor over \p final_labels.
  */
-template <size_t reductions, execution_space space, size_t dimension_A, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t reductions, execution_space space, size_t dimension_A, typename data_t, bool force_naive = false>
 SparseTensor<dimension_A - reductions, space, data_t> tensor_reduction(
-  const Array<DimLabel_t, dimension_A>& labels,
+  const Array<char, dimension_A>& labels,
   const SparseTensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_A - reductions>& final_labels)
+  const Array<char, dimension_A - reductions>& final_labels)
 {
   auto missing_labels = get_missing_labels(labels, final_labels);
   auto reduced_labels = get_missing_labels(labels, missing_labels);
@@ -1074,14 +1074,14 @@ SparseTensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tens
  * \param labels_C Labels describing the desired output mode order.
  * \return Sparse tensor over \p labels_C.
  */
-template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false>
   requires(((dimension_A + dimension_B) - 2 * contractions) > 0)
 SparseTensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_contraction(
-  const Array<DimLabel_t, dimension_A>& labels_A,
+  const Array<char, dimension_A>& labels_A,
   const SparseTensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_B>& labels_B,
+  const Array<char, dimension_B>& labels_B,
   const SparseTensor<dimension_B, space, data_t>& tensor_B,
-  const Array<DimLabel_t, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
+  const Array<char, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
 {
   BOBA_CALI_MARK
   auto common_labels = get_common_labels<contractions>(labels_A, labels_B);
@@ -1111,14 +1111,14 @@ SparseTensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tens
  * @param labels_C Labels describing the desired output mode order.
  * @return Dense tensor over labels_C.
  */
-template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false>
   requires((dimension_A > 1) or (dimension_B > 1))
 Tensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_contraction(
-  const Array<DimLabel_t, dimension_A>& labels_A,
+  const Array<char, dimension_A>& labels_A,
   const SparseTensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_B>& labels_B,
+  const Array<char, dimension_B>& labels_B,
   const Tensor<dimension_B, space, data_t>& tensor_B,
-  const Array<DimLabel_t, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
+  const Array<char, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
 {
   BOBA_CALI_MARK
   auto common_labels = get_common_labels<contractions>(labels_A, labels_B);
@@ -1148,14 +1148,14 @@ Tensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_con
  * @param labels_C Labels describing the desired output mode order.
  * @return Dense tensor over labels_C.
  */
-template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false>
   requires((dimension_A > 1) or (dimension_B > 1))
 Tensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_contraction(
-  const Array<DimLabel_t, dimension_A>& labels_A,
+  const Array<char, dimension_A>& labels_A,
   const Tensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_B>& labels_B,
+  const Array<char, dimension_B>& labels_B,
   const SparseTensor<dimension_B, space, data_t>& tensor_B,
-  const Array<DimLabel_t, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
+  const Array<char, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
 {
   BOBA_CALI_MARK
   auto common_labels = get_common_labels<contractions>(labels_A, labels_B);

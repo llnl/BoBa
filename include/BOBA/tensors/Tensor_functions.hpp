@@ -411,23 +411,24 @@ Vector<space, data_t> elementwise_product(
 
 /**
  * @brief permutes a given tensor
+ * @note Labels are chars; their extent is inferred from the tensor, allowing `{'a', 'b'}`.
  *
- * @param [in] original_indices The descriptions of the input indices, e.g. {"ax", "k", "c2"}
+ * @param [in] original_indices Character labels naming the input dimensions.
  * @param [in, out] tensor_permutation The tensor to be permuted in-place
- * @param [in] permuted_indices A valid permutation of original_indices, e.g. {"c2", "ax", "k"}
+ * @param [in] permuted_indices A valid permutation of original_indices.
  *
  */
 
-template <execution_space space, size_t dimension, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <execution_space space, size_t dimension, typename data_t, bool force_naive = false>
 void permute(
-  const Array<DimLabel_t, dimension>& original_indices,
+  const Array<char, dimension>& original_indices,
   Tensor<dimension, space, data_t>& tensor_permutation,
-  const Array<DimLabel_t, dimension>& permuted_indices)
+  const Array<char, dimension>& permuted_indices)
 {
   Array<index_t, dimension> permutations;
   for (size_t d = 0; d < dimension; d++)
   {
-    auto this_index = permuted_indices[d];
+    const auto& this_index = permuted_indices[d];
     index_t id = 0;
     for (size_t di = 0; di < dimension; di++)
     {
@@ -691,7 +692,7 @@ Tensor<dimension, space, real_type_t<data_t>> get_imag(Tensor<dimension, space, 
 }
 
 /**
- * @brief Given two Arrays of einsum labels (e.g. strings or ints), finds num_common_labels common labels (must be set via template).
+ * @brief Given two Arrays of einsum labels, finds the requested number of common labels.
  * @tparam num_common_labels How many common labels to search for
  * @param [in] indices_A Array of einsum labels
  * @param [in] indices_B Array of einsum labels
@@ -699,19 +700,23 @@ Tensor<dimension, space, real_type_t<data_t>> get_imag(Tensor<dimension, space, 
  * @returns Array of common einsum labels
  */
 
-template <size_t num_common_labels, size_t dimension_A, size_t dimension_B, typename DimLabel_t>
-Array<DimLabel_t, num_common_labels> get_common_labels(
-  const Array<DimLabel_t, dimension_A>& indices_A,
-  const Array<DimLabel_t, dimension_B>& indices_B)
+template <size_t num_common_labels, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, num_common_labels> get_common_labels(
+  const Array<char, dimension_A>& indices_A,
+  const Array<char, dimension_B>& indices_B)
 {
-  Array<DimLabel_t, num_common_labels> common_labels;
+  Array<char, num_common_labels> common_labels{};
+  if constexpr (num_common_labels == 0)
+  {
+    return common_labels;
+  }
   size_t commmon_label = 0;
   for (size_t ia = 0; ia < dimension_A; ia++)
   {
-    auto label_A = indices_A[ia];
+    const auto& label_A = indices_A[ia];
     for (size_t ib = 0; ib < dimension_B; ib++)
     {
-      auto label_B = indices_B[ib];
+      const auto& label_B = indices_B[ib];
       if (label_A == label_B)
       {
         common_labels[commmon_label] = label_A;
@@ -727,6 +732,33 @@ Array<DimLabel_t, num_common_labels> get_common_labels(
   return common_labels;
 }
 
+/** @brief Finds common labels in character lists whose extents are inferred from the braces. */
+template <size_t num_common_labels, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, num_common_labels> get_common_labels(
+  const char (&indices_A)[dimension_A],
+  const char (&indices_B)[dimension_B])
+{
+  return get_common_labels<num_common_labels>(to_array(indices_A), to_array(indices_B));
+}
+
+/** @brief Finds common labels in a character list and an Array. */
+template <size_t num_common_labels, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, num_common_labels> get_common_labels(
+  const char (&indices_A)[dimension_A],
+  const Array<char, dimension_B>& indices_B)
+{
+  return get_common_labels<num_common_labels>(to_array(indices_A), indices_B);
+}
+
+/** @brief Finds common labels in an Array and a character list. */
+template <size_t num_common_labels, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, num_common_labels> get_common_labels(
+  const Array<char, dimension_A>& indices_A,
+  const char (&indices_B)[dimension_B])
+{
+  return get_common_labels<num_common_labels>(indices_A, to_array(indices_B));
+}
+
 /**
  * @brief Finds the indices of einsum labels in a given einsum label Array
  *
@@ -736,14 +768,14 @@ Array<DimLabel_t, num_common_labels> get_common_labels(
  * @returns Array of indices of where each label in search_labels can be found in labels, maintaining the same order as found in search_labels
  */
 
-template <size_t num_search_labels, size_t dimension_A, typename DimLabel_t>
-Array<size_t, num_search_labels> get_label_indices(
-  const Array<DimLabel_t, dimension_A>& labels,
-  const Array<DimLabel_t, num_search_labels>& search_labels)
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<size_t, num_search_labels> get_label_indices(
+  const Array<char, dimension_A>& labels,
+  const Array<char, num_search_labels>& search_labels)
 {
   Array<size_t, num_search_labels> label_indices = filled_array<num_search_labels>(dimension_A);
   size_t current_label_id = 0;
-  for (auto label : search_labels)
+  for (const auto& label : search_labels)
   {
     for (size_t ia = 0; ia < dimension_A; ia++)
     {
@@ -755,6 +787,33 @@ Array<size_t, num_search_labels> get_label_indices(
     }
   }
   return label_indices;
+}
+
+/** @brief Finds label indices in character lists whose extents are inferred from the braces. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<size_t, num_search_labels> get_label_indices(
+  const char (&labels)[dimension_A],
+  const char (&search_labels)[num_search_labels])
+{
+  return get_label_indices(to_array(labels), to_array(search_labels));
+}
+
+/** @brief Finds indices of Array labels in a character list. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<size_t, num_search_labels> get_label_indices(
+  const char (&labels)[dimension_A],
+  const Array<char, num_search_labels>& search_labels)
+{
+  return get_label_indices(to_array(labels), search_labels);
+}
+
+/** @brief Finds indices of character-list labels in an Array. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<size_t, num_search_labels> get_label_indices(
+  const Array<char, dimension_A>& labels,
+  const char (&search_labels)[num_search_labels])
+{
+  return get_label_indices(labels, to_array(search_labels));
 }
 
 /**
@@ -769,14 +828,14 @@ Array<size_t, num_search_labels> get_label_indices(
  * and contraction_indices_B from labels_B, and then concatenate the results
  */
 
-template <size_t num_contractions, size_t dimension_A, size_t dimension_B, typename DimLabel_t>
-Array<DimLabel_t, (dimension_A + dimension_B) - 2 * num_contractions> get_uncontracted_labels(
-  const Array<DimLabel_t, dimension_A>& labels_A,
+template <size_t num_contractions, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, (dimension_A + dimension_B) - 2 * num_contractions> get_uncontracted_labels(
+  const Array<char, dimension_A>& labels_A,
   const Array<size_t, num_contractions>& contraction_indices_A,
-  const Array<DimLabel_t, dimension_B>& labels_B,
+  const Array<char, dimension_B>& labels_B,
   const Array<size_t, num_contractions>& contraction_indices_B)
 {
-  Array<DimLabel_t, (dimension_A + dimension_B) - 2 * num_contractions> uncontracted_labels{labels_A[0]};
+  Array<char, (dimension_A + dimension_B) - 2 * num_contractions> uncontracted_labels{};
   size_t uncontracted_label_id = 0;
   for (size_t ia = 0; ia < dimension_A; ia++)
   {
@@ -814,9 +873,44 @@ Array<DimLabel_t, (dimension_A + dimension_B) - 2 * num_contractions> get_uncont
   return uncontracted_labels;
 }
 
+/** @brief Gets uncontracted labels from character lists whose extents are inferred from the braces. */
+template <size_t num_contractions, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, (dimension_A + dimension_B) - 2 * num_contractions> get_uncontracted_labels(
+  const char (&labels_A)[dimension_A],
+  const Array<size_t, num_contractions>& contraction_indices_A,
+  const char (&labels_B)[dimension_B],
+  const Array<size_t, num_contractions>& contraction_indices_B)
+{
+  return get_uncontracted_labels(to_array(labels_A), contraction_indices_A, to_array(labels_B), contraction_indices_B);
+}
+
+/** @brief Gets uncontracted labels from a character list and an Array. */
+template <size_t num_contractions, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, (dimension_A + dimension_B) - 2 * num_contractions> get_uncontracted_labels(
+  const char (&labels_A)[dimension_A],
+  const Array<size_t, num_contractions>& contraction_indices_A,
+  const Array<char, dimension_B>& labels_B,
+  const Array<size_t, num_contractions>& contraction_indices_B)
+{
+  return get_uncontracted_labels(to_array(labels_A), contraction_indices_A, labels_B, contraction_indices_B);
+}
+
+/** @brief Gets uncontracted labels from an Array and a character list. */
+template <size_t num_contractions, size_t dimension_A, size_t dimension_B>
+constexpr Array<char, (dimension_A + dimension_B) - 2 * num_contractions> get_uncontracted_labels(
+  const Array<char, dimension_A>& labels_A,
+  const Array<size_t, num_contractions>& contraction_indices_A,
+  const char (&labels_B)[dimension_B],
+  const Array<size_t, num_contractions>& contraction_indices_B)
+{
+  return get_uncontracted_labels(labels_A, contraction_indices_A, to_array(labels_B), contraction_indices_B);
+}
+
 /**
  * @brief Contracts two tensors using einsum notation
  * This version supports one or more contracted index pairs.
+ * @note Label extents are inferred from the tensors, allowing calls such as
+ * `tensor_contraction<1>({'i', 'k'}, A, {'k', 'j'}, B, {'i', 'j'})`.
  *
  * @param [in] labels_A Array of einsum labels for the left tensor
  * @param [in] tensor_A the left tensor
@@ -827,14 +921,14 @@ Array<DimLabel_t, (dimension_A + dimension_B) - 2 * num_contractions> get_uncont
  * @returns the output of the contraction, permuted according to labels_C
  */
 
-template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t contractions, execution_space space, size_t dimension_A, size_t dimension_B, typename data_t, bool force_naive = false>
   requires((dimension_A > 1) or (dimension_B > 1))
 Tensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_contraction(
-  const Array<DimLabel_t, dimension_A>& labels_A,
+  const Array<char, dimension_A>& labels_A,
   const Tensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_B>& labels_B,
+  const Array<char, dimension_B>& labels_B,
   const Tensor<dimension_B, space, data_t>& tensor_B,
-  const Array<DimLabel_t, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
+  const Array<char, (dimension_A + dimension_B) - 2 * contractions>& labels_C)
 {
   BOBA_CALI_MARK
   checkpoint();
@@ -863,7 +957,7 @@ template <size_t contracted_dimensions, size_t dimension>
   ::boba::Array<index_t, dimension> precontracted_sizes,
   ::boba::Array<index_t, contracted_dimensions> contraction_dimensions)
 {
-  auto contraction_dimensions_vec = ::boba::make_std_vector(contraction_dimensions);
+  auto contraction_dimensions_vec = contraction_dimensions;
   std::sort(contraction_dimensions_vec.begin(), contraction_dimensions_vec.end());
 
   constexpr size_t final_dimension = dimension - contracted_dimensions;
@@ -1109,13 +1203,17 @@ Tensor<(dimension_A + dimension_B) - 2 * contractions, space, data_t> tensor_con
  * @returns Array of labels that are in labels but missing from search_labels
  */
 
-template <size_t num_search_labels, size_t dimension_A, typename DimLabel_t>
-Array<DimLabel_t, dimension_A - num_search_labels> get_missing_labels(
-  const Array<DimLabel_t, dimension_A>& labels,
-  const Array<DimLabel_t, num_search_labels>& labels_subset)
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<char, dimension_A - num_search_labels> get_missing_labels(
+  const Array<char, dimension_A>& labels,
+  const Array<char, num_search_labels>& labels_subset)
 {
   constexpr auto num_output_labels = dimension_A - num_search_labels;
-  Array<DimLabel_t, num_output_labels> missing_labels;
+  Array<char, num_output_labels> missing_labels{};
+  if constexpr (num_output_labels == 0)
+  {
+    return missing_labels;
+  }
 
   size_t current_label_id = 0;
   for (auto label : labels)
@@ -1145,8 +1243,37 @@ Array<DimLabel_t, dimension_A - num_search_labels> get_missing_labels(
   return missing_labels;
 }
 
+/** @brief Finds missing labels in character lists whose extents are inferred from the braces. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<char, dimension_A - num_search_labels> get_missing_labels(
+  const char (&labels)[dimension_A],
+  const char (&labels_subset)[num_search_labels])
+{
+  return get_missing_labels(to_array(labels), to_array(labels_subset));
+}
+
+/** @brief Finds labels in a character list that are absent from an Array. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<char, dimension_A - num_search_labels> get_missing_labels(
+  const char (&labels)[dimension_A],
+  const Array<char, num_search_labels>& labels_subset)
+{
+  return get_missing_labels(to_array(labels), labels_subset);
+}
+
+/** @brief Finds labels in an Array that are absent from a character list. */
+template <size_t num_search_labels, size_t dimension_A>
+constexpr Array<char, dimension_A - num_search_labels> get_missing_labels(
+  const Array<char, dimension_A>& labels,
+  const char (&labels_subset)[num_search_labels])
+{
+  return get_missing_labels(labels, to_array(labels_subset));
+}
+
 /**
  * @brief Reduces a tensor using einsum notation.
+ * @note Label extents are inferred from the tensor, allowing
+ * `tensor_reduction<1>({'i', 'j'}, A, {'i'})`.
  *
  * @param [in] labels Array of einsum labels for tensor A
  * @param [in] tensor_A the input tensor
@@ -1155,11 +1282,11 @@ Array<DimLabel_t, dimension_A - num_search_labels> get_missing_labels(
  * @returns the output of the reduction, permuted according to final_labels
  */
 
-template <size_t reductions, execution_space space, size_t dimension_A, typename data_t, bool force_naive = false, typename DimLabel_t = std::string>
+template <size_t reductions, execution_space space, size_t dimension_A, typename data_t, bool force_naive = false>
 Tensor<dimension_A - reductions, space, data_t> tensor_reduction(
-  const Array<DimLabel_t, dimension_A>& labels,
+  const Array<char, dimension_A>& labels,
   const Tensor<dimension_A, space, data_t>& tensor_A,
-  const Array<DimLabel_t, dimension_A - reductions>& final_labels)
+  const Array<char, dimension_A - reductions>& final_labels)
 {
   BOBA_CALI_MARK
   auto missing_labels = get_missing_labels(labels, final_labels);

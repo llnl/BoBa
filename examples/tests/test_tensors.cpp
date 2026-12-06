@@ -73,9 +73,9 @@ void test_tensor_permutation(
 //
 template <typename data_t, size_t dimension_A, bool force_naive>
 void test_tensor_permutation_einsum(
-  ::boba::Array<std::string, dimension_A> indices,
+  ::boba::Array<char, dimension_A> indices,
   ::boba::Array<size_t, dimension_A> sizes_A,
-  ::boba::Array<std::string, dimension_A> permutation,
+  ::boba::Array<char, dimension_A> permutation,
   bool& check)
 {
   auto sizes_permuted = ::boba::permute(indices, sizes_A, permutation);
@@ -129,9 +129,9 @@ void test_tensor_permutation_einsum(
 //
 template <typename data_t, size_t dimension_A, bool force_naive>
 void test_tensor_reduction_einsum(
-  ::boba::Array<std::string, dimension_A> indices,
+  ::boba::Array<char, dimension_A> indices,
   ::boba::Array<size_t, dimension_A> sizes_A,
-  ::boba::Array<std::string, dimension_A - 2> permutation,
+  ::boba::Array<char, dimension_A - 2> permutation,
   bool& check)
 {
   ::boba::Tensor<dimension_A, space, data_t> tensor_A(sizes_A);
@@ -193,11 +193,11 @@ void test_tensor_reduction_einsum(
 //
 template <typename data_t, size_t dimension_A, size_t dimension_B, bool force_naive>
 void test_tensor_contraction_einsum(
-  ::boba::Array<std::string, dimension_A> indices_A,
+  ::boba::Array<char, dimension_A> indices_A,
   ::boba::Array<size_t, dimension_A> sizes_A,
-  ::boba::Array<std::string, dimension_B> indices_B,
+  ::boba::Array<char, dimension_B> indices_B,
   ::boba::Array<size_t, dimension_B> sizes_B,
-  ::boba::Array<std::string, dimension_A + dimension_B - 4> permutation,
+  ::boba::Array<char, dimension_A + dimension_B - 4> permutation,
   bool& check)
 {
   ::boba::Tensor<dimension_A, space, data_t> tensor_A(sizes_A);
@@ -869,9 +869,9 @@ void test_cases(bool& check, size_t size_factor, size_t which)
         size_t N = (size_factor > 0) ? (3 * size_factor) : (4 * i);
         size_t M = (size_factor > 0) ? (5 * size_factor) : (5 * j);
         test_tensor_permutation_einsum<data_t, 4, force_naive>(
-          {"a", "b", "c", "d"},
+          {'a', 'b', 'c', 'd'},
           {N, N, M, M},
-          {"c", "b", "d", "a"},
+          {'c', 'b', 'd', 'a'},
           check);
       }
     }
@@ -890,9 +890,9 @@ void test_cases(bool& check, size_t size_factor, size_t which)
         size_t N = (size_factor > 0) ? (3 * size_factor) : (4 * i);
         size_t M = (size_factor > 0) ? (5 * size_factor) : (5 * j);
         test_tensor_reduction_einsum<data_t, 4, force_naive>(
-          {"a", "b", "c", "d"},
+          {'a', 'b', 'c', 'd'},
           {N, N, M, M},
-          {"c", "a"},
+          {'c', 'a'},
           check);
       }
     }
@@ -911,7 +911,7 @@ void test_cases(bool& check, size_t size_factor, size_t which)
         size_t N = (size_factor > 0) ? (3 * size_factor) : (4 * i);
         size_t M = (size_factor > 0) ? (5 * size_factor) : (5 * j);
         test_tensor_contraction_einsum<data_t, 4, 4, force_naive>(
-          {"a", "b", "c", "d"}, {N, N, M, M}, {"e", "b", "f", "d"}, {N, N, M, M}, {"f", "a", "c", "e"}, check);
+          {'a', 'b', 'c', 'd'}, {N, N, M, M}, {'e', 'b', 'f', 'd'}, {N, N, M, M}, {'f', 'a', 'c', 'e'}, check);
       }
     }
   }

@@ -499,7 +499,7 @@ struct DMRGCross
         reshaped_right_core.reshape(v);
 
         approximated_tt.cores[core_id + 1] = reshaped_right_core;
-        ::boba::permute({"index", "rank_right", "rank_left"}, approximated_tt.cores[core_id + 1], {"rank_left", "index", "rank_right"});
+        ::boba::permute({'i', 'r', 'l'}, approximated_tt.cores[core_id + 1], {'l', 'i', 'r'});
 
         {
           auto temp = right_interface * triangular_factor;

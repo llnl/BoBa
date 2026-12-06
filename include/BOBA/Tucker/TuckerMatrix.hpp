@@ -536,7 +536,7 @@ struct TuckerMatrix
       }
 
       auto temporary = tensor_contraction<1>(
-        {"new_row", "col", "r1"}, this->cores[d], {"col", "r2"}, input.cores[d], {"new_row", "r1", "r2"});
+        {'n', 'c', 'i'}, this->cores[d], {'c', 'j'}, input.cores[d], {'n', 'i', 'j'});
 
       checkpoint();
       // temporary(r, [i, n]) = temporary(r, i, n)

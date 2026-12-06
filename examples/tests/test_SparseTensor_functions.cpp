@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <string>
 #include <vector>
 
 constexpr boba::execution_space space = boba::default_execution_space;
@@ -472,10 +471,10 @@ void test_sparse_label_apis(bool& check)
     return ::boba::abs(value) > 0.0;
   });
 
-  auto reduced = ::boba::tensor_reduction<1, ::boba::host_space, 3, double, true>(
-    ::boba::Array<std::string, 3>{"i", "j", "k"},
+  auto reduced = ::boba::tensor_reduction<1>(
+    {'i', 'j', 'k'},
     sparse,
-    ::boba::Array<std::string, 2>{"k", "i"});
+    {'k', 'i'});
   auto direct = ::boba::tensor_reduction<1, ::boba::host_space, 3, double, true>(
     sparse,
     ::boba::Array<size_t, 1>{1});
@@ -501,12 +500,16 @@ void test_sparse_label_apis(bool& check)
   {
     return ::boba::abs(value) > 0.0;
   });
-  auto contracted = ::boba::tensor_contraction<1, ::boba::host_space, 2, 2, double, true>(
-    ::boba::Array<std::string, 2>{"i", "j"},
+  auto contracted = ::boba::tensor_contraction<1>(
+    {'i', 'j'},
     sparse_A,
-    ::boba::Array<std::string, 2>{"k", "i"},
+    {'k', 'i'},
     sparse_B,
-    ::boba::Array<std::string, 2>{"k", "j"});
+    {'k', 'j'});
+  auto sparse_dense = ::boba::tensor_contraction<1>(
+    {'i', 'j'}, sparse_A, {'k', 'i'}, dense_B, {'k', 'j'});
+  auto dense_sparse = ::boba::tensor_contraction<1>(
+    {'i', 'j'}, dense_A, {'k', 'i'}, sparse_B, {'k', 'j'});
   auto direct_contracted = ::boba::tensor_contraction<1, ::boba::host_space, 2, 2, double, true>(
     sparse_A,
     sparse_B,
@@ -518,10 +521,17 @@ void test_sparse_label_apis(bool& check)
   contraction_expected.fill_with_zeros();
   auto direct_contracted_view = direct_contracted.const_view();
   auto contraction_expected_view = contraction_expected.view();
+  auto sparse_dense_view = sparse_dense.const_view();
+  auto dense_sparse_view = dense_sparse.const_view();
   for (::boba::index_t linear_index = 0; linear_index < contraction_expected.size(); ++linear_index)
   {
     contraction_expected_view(linear_index) = direct_contracted_view(linear_index);
+    pass_or_fail(check, ::boba::abs(sparse_dense_view(linear_index) - contraction_expected_view(linear_index)), 1.0e-13);
+    pass_or_fail(check, ::boba::abs(dense_sparse_view(linear_index) - contraction_expected_view(linear_index)), 1.0e-13);
   }
+  compare_sparse_to_dense(contracted, contraction_expected, check);
+  ::boba::permute({'k', 'j'}, contracted, {'j', 'k'});
+  ::boba::permute<::boba::host_space, 2, double, true>(contraction_expected, {1, 0});
   compare_sparse_to_dense(contracted, contraction_expected, check);
 }
 

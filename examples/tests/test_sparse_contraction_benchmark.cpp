@@ -156,17 +156,17 @@ void test_small_mixed_contractions(bool& check)
   pass_or_fail(check, ::boba::norm_difference_inf(dense_sparse, dense_dense), 1.0e-14);
 
   const auto labeled_sparse_dense = ::boba::tensor_contraction<1, ::boba::host_space, 2, 2, data_t, true>(
-    ::boba::Array<std::string, 2>{"i", "j"},
+    {'i', 'j'},
     sparse_A,
-    ::boba::Array<std::string, 2>{"j", "k"},
+    {'j', 'k'},
     dense_B,
-    ::boba::Array<std::string, 2>{"i", "k"});
+    {'i', 'k'});
   const auto labeled_dense_sparse = ::boba::tensor_contraction<1, ::boba::host_space, 2, 2, data_t, true>(
-    ::boba::Array<std::string, 2>{"i", "j"},
+    {'i', 'j'},
     dense_A,
-    ::boba::Array<std::string, 2>{"j", "k"},
+    {'j', 'k'},
     sparse_B,
-    ::boba::Array<std::string, 2>{"i", "k"});
+    {'i', 'k'});
   pass_or_fail(check, ::boba::norm_difference_inf(labeled_sparse_dense, dense_dense), 1.0e-14);
   pass_or_fail(check, ::boba::norm_difference_inf(labeled_dense_sparse, dense_dense), 1.0e-14);
 }
@@ -397,11 +397,11 @@ template <std::size_t dimension>
  * and SpGEMM paths are also timed there. Prints `SWEEP_TIMING` lines.
  */
 template <std::size_t contractions, std::size_t dimension_A, std::size_t dimension_B>
-void benchmark_labeled_sweep(::boba::Array<std::string, dimension_A> const& labels_A,
+void benchmark_labeled_sweep(::boba::Array<char, dimension_A> const& labels_A,
                              ::boba::Array<::boba::index_t, dimension_A> sizes_A,
-                             ::boba::Array<std::string, dimension_B> const& labels_B,
+                             ::boba::Array<char, dimension_B> const& labels_B,
                              ::boba::Array<::boba::index_t, dimension_B> sizes_B,
-                             ::boba::Array<std::string, dimension_A + dimension_B - 2 * contractions> const& labels_C,
+                             ::boba::Array<char, dimension_A + dimension_B - 2 * contractions> const& labels_C,
                              std::size_t repetitions,
                              bool& check)
 {
@@ -541,12 +541,12 @@ void benchmark_labeled_sweep(::boba::Array<std::string, dimension_A> const& labe
  */
 void benchmark_large_mixed_contractions(::boba::index_t n, std::size_t repetitions, bool& check)
 {
-  benchmark_labeled_sweep<1, 3, 2>({"i", "j", "k"}, {n, 32, n},
-                                   {"k", "l"}, {n, n},
-                                   {"i", "j", "l"}, repetitions, check);
-  benchmark_labeled_sweep<2, 4, 3>({"i", "j", "k", "l"}, {n, 16, 8, n},
-                                   {"l", "j", "m"}, {n, 16, 32},
-                                   {"i", "k", "m"}, repetitions, check);
+  benchmark_labeled_sweep<1, 3, 2>({'i', 'j', 'k'}, {n, 32, n},
+                                   {'k', 'l'}, {n, n},
+                                   {'i', 'j', 'l'}, repetitions, check);
+  benchmark_labeled_sweep<2, 4, 3>({'i', 'j', 'k', 'l'}, {n, 16, 8, n},
+                                   {'l', 'j', 'm'}, {n, 16, 32},
+                                   {'i', 'k', 'm'}, repetitions, check);
 }
 
 } // namespace

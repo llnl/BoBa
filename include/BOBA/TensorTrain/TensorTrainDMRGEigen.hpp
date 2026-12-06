@@ -321,15 +321,15 @@ private:
     {
       // Close the old left bonds and this physical site, leaving (Y,X,b) as the
       // new open boundary. Thus each visited prefix is contracted only once per pass.
-      auto first = tensor_contraction<1>({"y", "n", "Y"}, conjugate, {"y", "x", "a"}, previous, {"n", "Y", "x", "a"});
-      auto second = tensor_contraction<2>({"a", "n", "m", "b"}, a, {"n", "Y", "x", "a"}, first, {"m", "b", "Y", "x"});
-      return tensor_contraction<2>({"m", "b", "Y", "x"}, second, {"x", "m", "X"}, x, {"Y", "X", "b"});
+      auto first = tensor_contraction<1>({'y', 'n', 'Y'}, conjugate, {'y', 'x', 'a'}, previous, {'n', 'Y', 'x', 'a'});
+      auto second = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'n', 'Y', 'x', 'a'}, first, {'m', 'b', 'Y', 'x'});
+      return tensor_contraction<2>({'m', 'b', 'Y', 'x'}, second, {'x', 'm', 'X'}, x, {'Y', 'X', 'b'});
     }
 
     // From the right, close outgoing bonds instead and leave (x,a,y) open.
-    auto first = tensor_contraction<1>({"x", "m", "X"}, x, {"X", "b", "Y"}, previous, {"x", "m", "b", "Y"});
-    auto second = tensor_contraction<2>({"a", "n", "m", "b"}, a, {"x", "m", "b", "Y"}, first, {"a", "n", "x", "Y"});
-    return tensor_contraction<2>({"a", "n", "x", "Y"}, second, {"y", "n", "Y"}, conjugate, {"x", "a", "y"});
+    auto first = tensor_contraction<1>({'x', 'm', 'X'}, x, {'X', 'b', 'Y'}, previous, {'x', 'm', 'b', 'Y'});
+    auto second = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'x', 'm', 'b', 'Y'}, first, {'a', 'n', 'x', 'Y'});
+    return tensor_contraction<2>({'a', 'n', 'x', 'Y'}, second, {'y', 'n', 'Y'}, conjugate, {'x', 'a', 'y'});
   }
 
   /**
@@ -348,19 +348,19 @@ private:
     {
       // One site: attach the right environment, apply the core, then close the left.
       auto tensor = reshape_from_matrix<4>(input, {l, a.sizes(2), r, b});
-      auto first = tensor_contraction<1>({"x", "m", "X", "s"}, tensor, {"X", "c", "Y"}, right, {"x", "m", "s", "c", "Y"});
-      auto second = tensor_contraction<2>({"a", "n", "m", "c"}, a, {"x", "m", "s", "c", "Y"}, first, {"a", "n", "x", "s", "Y"});
-      auto output = tensor_contraction<2>({"y", "x", "a"}, left, {"a", "n", "x", "s", "Y"}, second, {"y", "n", "Y", "s"});
+      auto first = tensor_contraction<1>({'x', 'm', 'X', 's'}, tensor, {'X', 'c', 'Y'}, right, {'x', 'm', 's', 'c', 'Y'});
+      auto second = tensor_contraction<2>({'a', 'n', 'm', 'c'}, a, {'x', 'm', 's', 'c', 'Y'}, first, {'a', 'n', 'x', 's', 'Y'});
+      auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'x', 's', 'Y'}, second, {'y', 'n', 'Y', 's'});
       return reshape_to_matrix(output, {input.rows(), b});
     }
 
     // Two sites: pass through the right operator core before the left core,
     // avoiding a dense matrix on the product of their physical dimensions.
     auto tensor = reshape_from_matrix<5>(input, {l, a.sizes(2), next->sizes(2), r, b});
-    auto first = tensor_contraction<1>({"x", "m", "k", "X", "s"}, tensor, {"X", "c", "Y"}, right, {"x", "m", "k", "s", "c", "Y"});
-    auto second = tensor_contraction<2>({"b", "j", "k", "c"}, *next, {"x", "m", "k", "s", "c", "Y"}, first, {"b", "j", "x", "m", "s", "Y"});
-    auto third = tensor_contraction<2>({"a", "n", "m", "b"}, a, {"b", "j", "x", "m", "s", "Y"}, second, {"a", "n", "j", "x", "s", "Y"});
-    auto output = tensor_contraction<2>({"y", "x", "a"}, left, {"a", "n", "j", "x", "s", "Y"}, third, {"y", "n", "j", "Y", "s"});
+    auto first = tensor_contraction<1>({'x', 'm', 'k', 'X', 's'}, tensor, {'X', 'c', 'Y'}, right, {'x', 'm', 'k', 's', 'c', 'Y'});
+    auto second = tensor_contraction<2>({'b', 'j', 'k', 'c'}, *next, {'x', 'm', 'k', 's', 'c', 'Y'}, first, {'b', 'j', 'x', 'm', 's', 'Y'});
+    auto third = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'b', 'j', 'x', 'm', 's', 'Y'}, second, {'a', 'n', 'j', 'x', 's', 'Y'});
+    auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'j', 'x', 's', 'Y'}, third, {'y', 'n', 'j', 'Y', 's'});
     return reshape_to_matrix(output, {input.rows(), b});
   }
 
@@ -376,7 +376,7 @@ private:
     {
       return bfun3_matrix(left, a, right);
     }
-    auto merged = tensor_contraction<1>({"a", "i", "j", "b"}, a, {"b", "k", "l", "c"}, *next, {"a", "i", "k", "j", "l", "c"});
+    auto merged = tensor_contraction<1>({'a', 'i', 'j', 'b'}, a, {'b', 'k', 'l', 'c'}, *next, {'a', 'i', 'k', 'j', 'l', 'c'});
     auto core = reshape<4>(merged,
                            {a.sizes(0), a.sizes(1) * next->sizes(1), a.sizes(2) * next->sizes(2), next->sizes(3)});
     return bfun3_matrix(left, core, right);
@@ -417,7 +417,7 @@ private:
       {
         // The left site owns s. Contract only its TT bond q with the right neighbor.
         auto active = reshape_from_matrix<4>(center, {l, n, x.cores[last].sizes(0), number_eigenpairs});
-        auto merged = tensor_contraction<1>({"l", "n", "q", "s"}, active, {"q", "m", "r"}, x.cores[last], {"l", "n", "m", "r", "s"});
+        auto merged = tensor_contraction<1>({'l', 'n', 'q', 's'}, active, {'q', 'm', 'r'}, x.cores[last], {'l', 'n', 'm', 'r', 's'});
         center = reshape_to_matrix(merged, {l * n * m * r, number_eigenpairs});
       }
       else
@@ -425,7 +425,7 @@ private:
         // On the return pass the right site owns s. Restore the same (l,n,m,r,s)
         // ordering so dense and iterative local solvers see an identical interface.
         auto active = reshape_from_matrix<4>(center, {x.cores[i].sizes(2), m, r, number_eigenpairs});
-        auto merged = tensor_contraction<1>({"l", "n", "q"}, x.cores[i], {"q", "m", "r", "s"}, active, {"l", "n", "m", "r", "s"});
+        auto merged = tensor_contraction<1>({'l', 'n', 'q'}, x.cores[i], {'q', 'm', 'r', 's'}, active, {'l', 'n', 'm', 'r', 's'});
         center = reshape_to_matrix(merged, {l * n * m * r, number_eigenpairs});
       }
     }
@@ -606,7 +606,7 @@ private:
         // Here factor has indices (new bond, old right bond, state). Contract
         // the old right bond with the untouched neighbor to make the next center.
         auto tensor = reshape_from_matrix<3>(factor, {rank, r, number_eigenpairs});
-        auto shifted = tensor_contraction<1>({"p", "r", "s"}, tensor, {"r", "m", "q"}, x.cores[i + 1], {"p", "m", "q", "s"});
+        auto shifted = tensor_contraction<1>({'p', 'r', 's'}, tensor, {'r', 'm', 'q'}, x.cores[i + 1], {'p', 'm', 'q', 's'});
         center = reshape_to_matrix(shifted, {rank * x.sizes(i + 1) * x.cores[i + 1].sizes(2), number_eigenpairs});
       }
 
@@ -629,7 +629,7 @@ private:
         // Backward rows are (state, old left bond). Absorb the untouched left
         // neighbor, then move state back to the final index of the new center.
         auto tensor = reshape_from_matrix<3>(factor, {number_eigenpairs, l, rank});
-        auto shifted = tensor_contraction<1>({"p", "m", "l"}, x.cores[i - 1], {"s", "l", "r"}, tensor, {"p", "m", "r", "s"});
+        auto shifted = tensor_contraction<1>({'p', 'm', 'l'}, x.cores[i - 1], {'s', 'l', 'r'}, tensor, {'p', 'm', 'r', 's'});
         center = reshape_to_matrix(shifted, {x.cores[i - 1].sizes(0) * x.sizes(i - 1) * rank, number_eigenpairs});
       }
       x.cores[last - 1].resize({x.cores[last - 1].sizes(0), x.sizes(last - 1), rank});

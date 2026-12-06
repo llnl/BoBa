@@ -1788,7 +1788,10 @@ __boba_host_device__ constexpr bool is_valid_permutation(Array<T, N> permutation
 template <typename T, typename S, std::size_t N>
 __boba_host_device__ constexpr Array<T, N> permute(Array<T, N> a, Array<S, N> permutation)
 {
-  boba_assert(is_valid_permutation(permutation), "Permutation violates one or more conditions.");
+  if (not(is_valid_permutation(permutation)))
+  {
+    boba_assert(false, "Permutation violates one or more conditions.");
+  }
   Array<T, N> b;
   for (size_t i = 0_z; i < N; i++)
   {
@@ -1798,16 +1801,17 @@ __boba_host_device__ constexpr Array<T, N> permute(Array<T, N> a, Array<S, N> pe
 }
 
 /**
- * @brief Permutes a given Array using einsum labels.
+ * @brief Permutes a given Array using single-character einsum labels.
+ * @note Label extents are inferred from input, so labels can be passed as `{'a', 'b'}`.
  * @param labels Array of labels naming the input dimensions.
  * @param input Array to permute.
  * @param permuted_labels Desired label order.
  * @return The permuted array.
  */
-template <typename T, std::size_t N, typename DimLabel = std::string>
-constexpr Array<T, N> permute(Array<DimLabel, N> labels, Array<T, N> input, Array<DimLabel, N> permuted_labels)
+template <typename T, std::size_t N>
+constexpr Array<T, N> permute(Array<char, N> labels, Array<T, N> input, Array<char, N> permuted_labels)
 {
-  Array<T, N> index_permutation{0};
+  Array<size_t, N> index_permutation{};
   for (size_t i = 0_z; i < N; i++)
   {
     for (size_t j = 0_z; j < N; j++)

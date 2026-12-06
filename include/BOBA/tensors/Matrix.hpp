@@ -226,7 +226,7 @@ struct Matrix : Tensor<2, space, _data_t>
     checkpoint_objects();
     BOBA_CALI_OBJECT_MARK
     Matrix output{*this};
-    permute({"rows", "cols"}, output, {"cols", "rows"});
+    permute({'r', 'c'}, output, {'c', 'r'});
     return output;
   }
 

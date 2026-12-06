@@ -130,7 +130,7 @@ struct StaticTuckerView
       boba_always_assert_equal(ranks(d), Tucker.get_ranks(d), "Incorrect sizing");
       if constexpr (mode_ordering == tucker_mode_order::ri)
       {
-        permute({"index", "ranks"}, Tucker.cores[d], {"ranks", "index"});
+        permute({'i', 'r'}, Tucker.cores[d], {'r', 'i'});
       }
       core_data[d] = Tucker.cores[d].data();
     }

@@ -142,11 +142,11 @@ struct StaticTensorTrainView
       boba_always_assert_equal(ranks(d + 1), static_cast<index_t>(tensor_train.get_ranks_right(d)), "Incorrect sizing");
       if constexpr (mode_ordering == tt_mode_order::ilr)
       {
-        permute({"l", "i", "r"}, tensor_train.cores[d], {"i", "l", "r"});
+        permute({'l', 'i', 'r'}, tensor_train.cores[d], {'i', 'l', 'r'});
       }
       else if constexpr (mode_ordering == tt_mode_order::lri)
       {
-        permute({"l", "i", "r"}, tensor_train.cores[d], {"l", "r", "i"});
+        permute({'l', 'i', 'r'}, tensor_train.cores[d], {'l', 'r', 'i'});
       }
       else
       {

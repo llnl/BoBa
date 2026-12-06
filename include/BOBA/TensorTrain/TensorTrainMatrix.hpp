@@ -476,9 +476,9 @@ struct TensorTrainMatrix
     for (size_t d = 0; d < dimension; d++)
     {
       permute(
-        {"l", "i", "j", "r"},
+        {'l', 'i', 'j', 'r'},
         output.cores[d],
-        {"l", "j", "i", "r"});
+        {'l', 'j', 'i', 'r'});
     }
     checkpoint();
     return output;
@@ -827,7 +827,7 @@ struct TensorTrainMatrix
         "invalid size and cols for tensor-train mat-mat");
 
       auto temporary = tensor_contraction<1>(
-        {"l1", "row", "col", "r1"}, this_copy, {"l2", "col", "new_col", "r2"}, input.cores[d], {"l1", "l2", "row", "new_col", "r1", "r2"});
+        {'B', 'J', 'A', 'H'}, this_copy, {'C', 'A', 'F', 'I'}, input.cores[d], {'B', 'C', 'J', 'F', 'H', 'I'});
 
       checkpoint();
       // temporary([l1, l2], row, new_col, [r1, r2]) = temporary(l1, l2, row, new_col, r1, r2)
@@ -1036,9 +1036,9 @@ struct TensorTrainMatrix
 
       auto new_core =
         tensor_reduction<2>(
-          {"l", "row", "col", "r"},
+          {'l', 'J', 'A', 'r'},
           this->cores[0_z],
-          {"row", "col"});
+          {'J', 'A'});
 
       this->cores[0_z] =
         reshape<4>(new_core, {1_z, core_rows(0_z), core_cols(0_z), 1_z});
@@ -1070,7 +1070,7 @@ struct TensorTrainMatrix
       checkpoint();
       this->cores[d + 1_z] =
         boba::tensor_contraction<1>(
-          {"k", "l"}, qr.R, {"l", "row", "col", "r"}, this->cores[d + 1_z], {"k", "row", "col", "r"});
+          {'k', 'l'}, qr.R, {'l', 'J', 'A', 'r'}, this->cores[d + 1_z], {'k', 'J', 'A', 'r'});
     }
 
     checkpoint();
@@ -1104,9 +1104,9 @@ struct TensorTrainMatrix
 
       auto new_core =
         tensor_reduction<2>(
-          {"l", "row", "col", "r"},
+          {'l', 'J', 'A', 'r'},
           this->cores[0_z],
-          {"row", "col"});
+          {'J', 'A'});
 
       this->cores[0_z] =
         reshape<4>(new_core, {1_z, core_rows(0_z), core_cols(0_z), 1_z});
@@ -1154,7 +1154,7 @@ struct TensorTrainMatrix
       checkpoint();
       this->cores[d - 1_z] =
         boba::tensor_contraction<1>(
-          {"l", "row", "col", "k"}, this->cores[d - 1_z], {"k", "r"}, svd.U, {"l", "row", "col", "r"});
+          {'l', 'J', 'A', 'k'}, this->cores[d - 1_z], {'k', 'r'}, svd.U, {'l', 'J', 'A', 'r'});
     }
 
     checkpoint();
@@ -1235,10 +1235,10 @@ struct TensorTrainMatrix
 
       // variable^T*this*variable
       auto intermediate_value = tensor_contraction<1>(
-        {"vT_l", "row", "new_row", "vT_r"}, variable.cores[d], {"ml", "row", "col", "mr"}, this->cores[d], {"vT_l", "new_row", "vT_r", "ml", "col", "mr"});
+        {'K', 'J', 'G', 'L'}, variable.cores[d], {'D', 'J', 'A', 'E'}, this->cores[d], {'K', 'G', 'L', 'D', 'A', 'E'});
 
       auto output_temporary = tensor_contraction<1>(
-        {"vT_l", "new_row", "vT_r", "ml", "col", "mr"}, intermediate_value, {"v_l", "col", "new_col", "v_r"}, variable.cores[d], {"vT_l", "ml", "v_l", "new_row", "new_col", "vT_r", "mr", "v_r"});
+        {'K', 'G', 'L', 'D', 'A', 'E'}, intermediate_value, {'M', 'A', 'F', 'N'}, variable.cores[d], {'K', 'D', 'M', 'G', 'F', 'L', 'E', 'N'});
 
       auto new_rows = variable.core_rows(d);
       auto new_cols = variable.core_cols(d);
@@ -1591,7 +1591,7 @@ struct TensorTrainMatrix
     {
       checkpoint();
       auto output = tensor_contraction<1>(
-        {"l", "i", "j", "r"}, this->cores[0], {"j"}, input, {"l", "i", "r"});
+        {'l', 'i', 'j', 'r'}, this->cores[0], {'j'}, input, {'l', 'i', 'r'});
 
       reshaped_output.reshape(output);
       return reshaped_output;
@@ -1706,7 +1706,7 @@ struct TensorTrainMatrix
       else
       {
         auto temporary = tensor_contraction<1>(
-          {"ml", "row", "col", "mr"}, this->cores[d], {"l", "col", "r"}, input.cores[d], {"ml", "l", "row", "mr", "r"});
+          {'D', 'J', 'A', 'E'}, this->cores[d], {'l', 'A', 'r'}, input.cores[d], {'D', 'l', 'J', 'E', 'r'});
 
         output.cores[d] = reshape<3>(temporary, {new_ranks_left, new_rows, new_ranks_right});
       }

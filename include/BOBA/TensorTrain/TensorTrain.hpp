@@ -424,7 +424,7 @@ struct TensorTrain
 
       auto old_temp = temp;
       temp = tensor_contraction<1>(
-        {"ranks_left"}, old_temp, {"ranks_left", "ranks_right"}, slice, {"ranks_right"});
+        {'E'}, old_temp, {'E', 'F'}, slice, {'F'});
     }
 
     boba_always_assert_equal(temp.size(), 1_z, "assume scalar for now");
@@ -919,7 +919,7 @@ struct TensorTrain
         return;
       }
 
-      auto new_core = tensor_reduction<2>({"l", "i", "r"}, this->cores[0], {"i"});
+      auto new_core = tensor_reduction<2>({'l', 'i', 'r'}, this->cores[0], {'i'});
       this->cores[0] = reshape<3>(new_core, {1, sizes(0), 1});
       return;
     }
@@ -945,7 +945,7 @@ struct TensorTrain
       // Absorb R into the next core via contraction
       checkpoint();
       this->cores[d + 1] = boba::tensor_contraction<1>(
-        {"k", "l"}, qr.R, {"l", "i", "r"}, this->cores[d + 1], {"k", "i", "r"});
+        {'k', 'l'}, qr.R, {'l', 'i', 'r'}, this->cores[d + 1], {'k', 'i', 'r'});
     }
     checkpoint();
   }
@@ -978,7 +978,7 @@ struct TensorTrain
         return;
       }
 
-      auto new_core = tensor_reduction<2>({"l", "i", "r"}, this->cores[0], {"i"});
+      auto new_core = tensor_reduction<2>({'l', 'i', 'r'}, this->cores[0], {'i'});
       this->cores[0] = reshape<3>(new_core, {1, sizes(0), 1});
       return;
     }
@@ -1028,7 +1028,7 @@ struct TensorTrain
       checkpoint();
       this->cores[d - 1] =
         boba::tensor_contraction<1>(
-          {"l", "i", "k"}, this->cores[d - 1], {"k", "r"}, svd.U, {"l", "i", "r"});
+          {'l', 'i', 'k'}, this->cores[d - 1], {'k', 'r'}, svd.U, {'l', 'i', 'r'});
     }
     checkpoint();
   }
@@ -1087,7 +1087,7 @@ struct TensorTrain
     for (size_t d = dimension; d > 0; d--)
     {
       auto contracted_cores = tensor_contraction<1>(
-        {"l1", "i", "r1"}, this->cores[d - 1], {"l2", "i", "r2"}, input.cores[d - 1], {"l1", "l2", "r1", "r2"});
+        {'A', 'i', 'C'}, this->cores[d - 1], {'B', 'i', 'D'}, input.cores[d - 1], {'A', 'B', 'C', 'D'});
 
       const size_t this_ranks_left = this->get_ranks_left(d - 1);
       const size_t this_ranks_right = this->get_ranks_right(d - 1);
@@ -1452,7 +1452,7 @@ Tensor<3, space, _data_t> partial_decompress_core(
   boba_always_assert_equal(end_indices - start_indices, new_sizes, "Unroll subtensors not currently supported, see issue 238");
 
   auto tensor_4 = tensor_contraction<1>(
-    {"l1", "i", "r1"}, left_core, {"r1", "j", "r2"}, right_core, {"l1", "i", "j", "r2"});
+    {'A', 'i', 'C'}, left_core, {'C', 'j', 'D'}, right_core, {'A', 'i', 'j', 'D'});
 
   auto new_size = product(new_sizes);
   auto new_rank_left = left_core.sizes(0);

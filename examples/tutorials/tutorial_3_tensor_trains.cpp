@@ -175,7 +175,7 @@ int main() {
 
     auto tensor_B = tensor_A;
 
-    ::boba::permute({"x", "y", "z"}, tensor_B, {"x", "z", "y"});
+    ::boba::permute({'x', 'y', 'z'}, tensor_B, {'x', 'z', 'y'});
     auto tt_A2 = ::boba::compress_to_TensorTrain(tensor_B);
 
     boba_print("compress permuted tensor");

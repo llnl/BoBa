@@ -716,7 +716,7 @@ struct Tucker
       checkpoint();
 
       auto mode_ip = tensor_contraction<1>(
-        {"r", "i"}, this->cores[d], {"r", "j"}, input.cores[d], {"i", "j"});
+        {'r', 'i'}, this->cores[d], {'r', 'j'}, input.cores[d], {'i', 'j'});
 
       checkpoint();
       // D[i R*j] = C[i, j] i < R

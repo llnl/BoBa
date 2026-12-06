@@ -626,7 +626,7 @@ struct DynamicQuantizedTensorTrainView
     {
       if (permute_cores)
       {
-        permute({"rank left", "index", "rank right"}, tensor_train.cores[d], {"rank left", "rank right", "index"});
+        permute({'l', 'i', 'r'}, tensor_train.cores[d], {'l', 'r', 'i'});
       }
       core_data[d] = tensor_train.cores[d].const_view();
     }

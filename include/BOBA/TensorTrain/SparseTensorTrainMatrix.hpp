@@ -495,11 +495,11 @@ struct SparseTensorTrainMatrix
       else
       {
         auto temporary = tensor_contraction<1>(
-          {"ml", "row", "col", "mr"},
+          {'a', 'i', 'j', 'b'},
           cores[d],
-          {"l", "col", "r"},
+          {'l', 'j', 'r'},
           input.cores[d],
-          {"ml", "l", "row", "mr", "r"});
+          {'a', 'l', 'i', 'b', 'r'});
         output.cores[d] = reshape<3>(temporary, {new_ranks_left, core_rows(d), new_ranks_right});
       }
     }

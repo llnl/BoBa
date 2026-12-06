@@ -92,6 +92,7 @@ all: \
 	test_tensor_train_matrix \
 	test_quantized_tensor_train_matrix \
 	test_tensors \
+	test_einsum \
 	test_SparseTensor \
 	test_SparseTensor_functions \
 	test_SparseTensorTrainMatrix \
@@ -544,6 +545,16 @@ test_tensors${NAME_FLAG}.out: test_tensors${NAME_FLAG}.o boba${NAME_FLAG}.o
 
 test_tensors${NAME_FLAG}.o: ${TESTS_DIR}/test_tensors.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c ${TESTS_DIR}/test_tensors.cpp -o test_tensors${NAME_FLAG}.o
+
+###############################
+test_einsum: test_einsum${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+test_einsum${NAME_FLAG}.out: test_einsum${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_einsum${NAME_FLAG}.o: ${TESTS_DIR}/test_einsum.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c ${TESTS_DIR}/test_einsum.cpp -o test_einsum${NAME_FLAG}.o
 
 ###############################
 test_SparseTensor: test_SparseTensor${NAME_FLAG}.out

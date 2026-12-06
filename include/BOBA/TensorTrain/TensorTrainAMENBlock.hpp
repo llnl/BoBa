@@ -321,7 +321,7 @@ struct TensorTrainAMENBlock
               try
               {
                 crz[ki].cores[i - 1] = ::boba::tensor_contraction<1>(
-                  {"rzm1", "n", "rz"}, crz_prev, {"k", "rz"}, rv, {"rzm1", "n", "k"});
+                  {'S', 'n', 'R'}, crz_prev, {'k', 'R'}, rv, {'S', 'n', 'k'});
               }
               catch (const std::exception& error)
               {
@@ -365,7 +365,7 @@ struct TensorTrainAMENBlock
           try
           {
             new_cr2mat = ::boba::tensor_contraction<1>(
-              {"rxm1", "n", "rx"}, cr2, {"k", "rx"}, rv, {"rxm1", "n", "k"});
+              {'L', 'n', 'J'}, cr2, {'k', 'J'}, rv, {'L', 'n', 'k'});
           }
           catch (const std::exception& error)
           {
@@ -791,7 +791,7 @@ struct TensorTrainAMENBlock
                 "lr-project-operator");
 
               auto Bsol_prev = boba::tensor_contraction<3>(
-                {"rx", "rx_", "n", "n_", "rxp1", "rxp1_"}, phi1A1phi2, {"rx_", "n_", "rxp1_"}, sol_prev, {"rx", "n", "rxp1"});
+                {'J', 'K', 'n', 'C', 'M', 'N'}, phi1A1phi2, {'K', 'C', 'N'}, sol_prev, {'J', 'n', 'M'});
 
               auto norm_lhs_prev = ::boba::norm_frobenius(Bsol_prev);
               if (is_tiny(norm_lhs_prev))
@@ -802,9 +802,9 @@ struct TensorTrainAMENBlock
               res_prev /= norm_lhs_prev;
 
               boba::permute(
-                {"rx", "rx_", "n", "n_", "rxp1", "rxp1_"},
+                {'J', 'K', 'n', 'C', 'M', 'N'},
                 phi1A1phi2,
-                {"rx", "n", "rxp1", "rx_", "n_", "rxp1_"});
+                {'J', 'n', 'M', 'K', 'C', 'N'});
 
               auto B_rows = phi1A1phi2.sizes(0) * phi1A1phi2.sizes(1) * phi1A1phi2.sizes(2);
               B = reshape_to_matrix(phi1A1phi2, {B_rows, B_rows});
@@ -1093,7 +1093,7 @@ struct TensorTrainAMENBlock
               try
               {
                 v_temp = boba::tensor_contraction<1>(
-                  {"row", "k"}, v_expand, {"col^T", "k"}, rv, {"row", "col^T"});
+                  {'I', 'k'}, v_expand, {'B', 'k'}, rv, {'I', 'B'});
               }
               catch (const std::exception& error)
               {
@@ -1118,7 +1118,7 @@ struct TensorTrainAMENBlock
             try
             {
               v_new = boba::tensor_contraction<1>(
-                {"rxp1", "?"}, v, {"rxp1", "np1", "rxp2"}, cr2, {"?", "np1", "rxp2"});
+                {'M', '?'}, v, {'M', 'D', 'O'}, cr2, {'?', 'D', 'O'});
             }
             catch (const std::exception& error)
             {
@@ -1802,12 +1802,12 @@ private:
       checkpoint();
       // First contract the left environment into the operator core.
       auto phi1A1 = ::boba::tensor_contraction<1>(
-        {"rx", "rx_", "ra"}, phia_i, {"ra", "row", "col", "rap1"}, A_core, {"rx", "rx_", "row", "col", "rap1"});
+        {'J', 'K', 'G'}, phia_i, {'G', 'I', 'A', 'H'}, A_core, {'J', 'K', 'I', 'A', 'H'});
 
       checkpoint();
       // Then contract the right environment to finish the local operator tensor.
       auto phi1A1phi2 = ::boba::tensor_contraction<1>(
-        {"rx", "rx_", "row", "col", "rap1"}, phi1A1, {"rxp1", "rap1", "rxp1_"}, phia_ip1, {"rx", "rx_", "row", "col", "rxp1", "rxp1_"});
+        {'J', 'K', 'I', 'A', 'H'}, phi1A1, {'M', 'H', 'N'}, phia_ip1, {'J', 'K', 'I', 'A', 'M', 'N'});
 
       return phi1A1phi2;
     }
@@ -1869,12 +1869,12 @@ private:
     checkpoint();
     // Contract the left environment with the local RHS core first.
     auto phizyy1 = boba::tensor_contraction<1>(
-      {"rz", "ry", "one"}, phizy_i, {"ry", "n", "ryp1"}, y1, {"rz", "one", "n", "ryp1"});
+      {'R', 'P', 'E'}, phizy_i, {'P', 'n', 'Q'}, y1, {'R', 'E', 'n', 'Q'});
 
     checkpoint();
     // Finish by contracting the right environment and collapsing singleton axes.
     auto crzy = boba::tensor_contraction<1>(
-      {"rz", "one", "n", "ryp1"}, phizyy1, {"ryp1", "one_", "rzp1"}, phizy_ip1, {"rz", "one", "n", "one_", "rzp1"});
+      {'R', 'E', 'n', 'Q'}, phizyy1, {'Q', 'F', 'T'}, phizy_ip1, {'R', 'E', 'n', 'F', 'T'});
 
     auto crzy_final = reshape<3>(crzy, {crzy.sizes(0), crzy.sizes(2), crzy.sizes(4)});
 
