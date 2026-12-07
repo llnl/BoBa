@@ -7,8 +7,41 @@
 */
 
 #include <array>
+#include <stdexcept>
 
 constexpr boba::execution_space space = boba::default_execution_space;
+
+void test_logspace(bool& check)
+{
+  for (const auto sample : {std::array{1.0, 100.0, 10.0},
+                            std::array{100.0, 1.0, 10.0},
+                            std::array{2.0, 2.0, 2.0}})
+  {
+    const boba::Vector<boba::host_space, double> points(
+      boba::logspace(sample[0], sample[1], 3));
+    const auto values = points.const_view();
+    pass_or_fail_bool(check, std::abs(values(0) - sample[0]) <= 0.0);
+    pass_or_fail(check, values(1) - sample[2], 1.0e-12);
+    pass_or_fail_bool(check, std::abs(values(2) - sample[1]) <= 0.0);
+  }
+
+  pass_or_fail_bool(check, boba::logspace(2.0, 8.0, 0).size() == 0);
+  const boba::Vector<boba::host_space, double> single(boba::logspace(2.0, 8.0, 1));
+  const auto single_view = single.const_view();
+  pass_or_fail_bool(check, single.size() == 1 && std::abs(single_view(0) - 2.0) <= 0.0);
+
+  bool rejected = false;
+  try
+  {
+    const auto points = boba::logspace(0.0, 1.0, 3);
+    boba::detail::ignore(points);
+  }
+  catch (const std::runtime_error&)
+  {
+    rejected = true;
+  }
+  pass_or_fail_bool(check, rejected);
+}
 
 template <typename object_type>
 void compare_square_and_product(bool& check)
@@ -388,6 +421,7 @@ int main(int argc, char* argv[])
 
   bool check = true;
 
+  test_logspace(check);
   checkpoint();
   compare_square_and_product<boba::Matrix<space, double>>(check);
   checkpoint();

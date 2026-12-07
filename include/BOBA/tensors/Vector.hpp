@@ -4,6 +4,7 @@
 #include "BOBA/boba.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <optional>
 #include <stdexcept>
@@ -361,6 +362,58 @@ Vector<space, data_t> filled_vector(index_t size, data_t value)
   ::boba::Vector<space, data_t> filled({size});
   filled.fill_with(value);
   return filled;
+}
+
+/**
+ * \brief Create a double vector of logarithmically spaced values in the requested space.
+ *
+ * Endpoints are values, rather than base-10 exponents, and must be finite and
+ * positive. Zero points returns an empty vector; one point returns `start`.
+ * For larger counts, both endpoints are exact. Decreasing and equal endpoints
+ * are supported. The execution space defaults to BoBa's configured backend.
+ */
+template <execution_space space = default_execution_space>
+[[nodiscard]]
+Vector<space, double> logspace(double start, double end, size_t number_points)
+{
+  boba_always_assert(std::isfinite(start) && start > 0.0 &&
+                     std::isfinite(end) && end > 0.0,
+                     "Logspace endpoints must be finite and positive.");
+  Vector<space, double> output({number_points});
+  if (number_points == 0)
+  {
+    return output;
+  }
+  const double lower = std::min(start, end);
+  const double upper = std::max(start, end);
+  if (number_points == 1 || lower >= upper)
+  {
+    output.fill_with(start);
+    return output;
+  }
+
+  auto output_view = output.view();
+  const double log_start = ::boba::log10(start);
+  const double log_end = ::boba::log10(end);
+  ::boba::loop<space, 1>(number_points, [=] __boba_host_device__(index_t i)
+  {
+    if (i == 0)
+    {
+      output_view(i) = start;
+    }
+    else if (i == number_points - 1)
+    {
+      output_view(i) = end;
+    }
+    else
+    {
+      const double fraction = static_cast<double>(i) / static_cast<double>(number_points - 1);
+      const double exponent = (1.0 - fraction) * log_start + fraction * log_end;
+      const double value = ::boba::pow(10.0, exponent);
+      output_view(i) = ::boba::max(lower, ::boba::min(value, upper));
+    }
+  });
+  return output;
 }
 
 /**
