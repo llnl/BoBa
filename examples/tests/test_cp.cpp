@@ -12,6 +12,67 @@ constexpr boba::execution_space space = ::boba::default_execution_space;
 constexpr boba::tictoc_units tictoc_units = boba::tictoc_units::milliseconds;
 
 template <size_t dimension>
+void test_tucker_conversion(bool& check)
+{
+  auto sizes = boba::filled_array<dimension>(2_z);
+  for (size_t d = 0; d < dimension; d++)
+  {
+    sizes[d] += d;
+  }
+  using cpd_t = boba::CanonicalPolyadicDecomposition<dimension, space, double>;
+  for (const size_t rank : {0_z, 1_z, 4_z})
+  {
+    cpd_t cpd(sizes);
+    cpd.m_weights.resize({rank});
+    auto weights = cpd.m_weights.view();
+    boba::loop<space, 1>(rank, [=] __boba_host_device__(size_t r)
+    {
+      weights(r) = r % 2 == 0 ? static_cast<double>(r + 2) : -static_cast<double>(r + 2);
+    });
+    for (size_t d = 0; d < dimension; d++)
+    {
+      cpd.m_cores[d].resize({sizes[d], rank});
+      auto factor = cpd.m_cores[d].view();
+      boba::loop<space, 2>(factor.sizes(), [=] __boba_host_device__(boba::Array<size_t, 2> mid)
+      {
+        factor(mid) = 1.0 + static_cast<double>(mid[0] + d) / static_cast<double>(mid[1] + 2);
+      });
+    }
+    auto tucker = boba::cpd_to_tucker(cpd);
+    pass_or_fail_bool(check, tucker.sizes() == sizes);
+    if (rank == 0)
+    {
+      pass_or_fail(check, boba::norm_frobenius(tucker.decompress()), 1.0e-12);
+    }
+    else
+    {
+      auto expected = cpd.decompress();
+      pass_or_fail(check, boba::norm_difference_frobenius(tucker.decompress(), expected) / boba::norm_frobenius(expected), 1.0e-12);
+      pass_or_fail_bool(check, tucker.R_core.sizes() == boba::filled_array<dimension>(rank));
+      auto core = boba::Tensor<dimension, boba::host_space, double>(tucker.R_core);
+      auto core_view = core.const_view();
+      for (size_t entry = 0; entry < core.size(); entry++)
+      {
+        const auto mid = core_view.multiindex(entry);
+        bool diagonal = true;
+        for (size_t d = 1; d < dimension; d++)
+        {
+          diagonal = diagonal && mid[d] == mid[0];
+        }
+        const double weight = mid[0] % 2 == 0 ? static_cast<double>(mid[0] + 2) : -static_cast<double>(mid[0] + 2);
+        if (std::abs(core_view(entry) - (diagonal ? weight : 0.0)) > 1.0e-14)
+        {
+          pass_or_fail_bool(check, false);
+          break;
+        }
+      }
+      tucker.cores[0].fill_with_zeros();
+      pass_or_fail(check, boba::norm_difference_frobenius(cpd.decompress(), expected), 1.0e-12);
+    }
+  }
+}
+
+template <size_t dimension>
 void test_addition(const boba::Array<size_t, dimension>& sizes, bool& check)
 {
   using cpd_t = boba::CanonicalPolyadicDecomposition<dimension, space, double>;
@@ -54,8 +115,13 @@ void test_addition(const boba::Array<size_t, dimension>& sizes, bool& check)
 }
 
 template <size_t dimension>
-void run_test(size_t size_base, size_t rank, bool& check)
+void run_test(size_t size_base, size_t rank, bool& check, bool conversion_only)
 {
+  if (conversion_only)
+  {
+    test_tucker_conversion<dimension>(check);
+    return;
+  }
   checkpoint();
   boba_print("");
   boba_print("-------------------------------------------");
@@ -69,6 +135,7 @@ void run_test(size_t size_base, size_t rank, bool& check)
   }
 
   boba_print(sizes);
+  test_tucker_conversion<dimension>(check);
   test_addition(sizes, check);
   checkpoint();
   boba::Tensor<dimension, space, double> tensor(sizes);
@@ -152,6 +219,7 @@ int main(int argc, char* argv[])
   size_t rank = 7;
   size_t size_base = 7;
   bool check = true;
+  bool conversion_only = false;
   size_t dimension = 0;
 
   ::boba::argparser args(argc, argv);
@@ -171,31 +239,36 @@ int main(int argc, char* argv[])
                              "--dimension",
                              "Dimensionality of CPD example.");
 
+  args.add_optional_argument(conversion_only,
+                             "",
+                             "--conversion-only",
+                             "Check exact CPD-to-Tucker conversion without fitting with ALS.");
+
   args.parse_check();
 
   if ((dimension == 1) or (dimension == 0))
   {
-    run_test<1>(size_base, rank, check);
+    run_test<1>(size_base, rank, check, conversion_only);
   }
   if ((dimension == 2) or (dimension == 0))
   {
-    run_test<2>(size_base, rank, check);
+    run_test<2>(size_base, rank, check, conversion_only);
   }
   if ((dimension == 3) or (dimension == 0))
   {
-    run_test<3>(size_base, rank, check);
+    run_test<3>(size_base, rank, check, conversion_only);
   }
   if ((dimension == 4) or (dimension == 0))
   {
-    run_test<4>(size_base, rank, check);
+    run_test<4>(size_base, rank, check, conversion_only);
   }
   if ((dimension == 5) or (dimension == 0))
   {
-    run_test<5>(size_base, rank, check);
+    run_test<5>(size_base, rank, check, conversion_only);
   }
   if ((dimension == 6) or (dimension == 0))
   {
-    run_test<6>(size_base, rank, check);
+    run_test<6>(size_base, rank, check, conversion_only);
   }
 
   boba::finalize();

@@ -4,11 +4,59 @@
 
 #include "BOBA/boba.hpp"
 
+#include <limits>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 namespace boba
 {
+
+/**
+ * \brief Converts a CPD exactly to Tucker without expanding its physical tensor.
+ *
+ * Copies the factors and places the CP weights on the core's diagonal.
+ * The dense Tucker core requires rank^dimension entries.
+ * A rank-zero CPD becomes a zero Tucker with the same physical extents.
+ */
+template <size_t dimension, execution_space space, typename data_t>
+Tucker<dimension, space, data_t> cpd_to_tucker(
+  const CanonicalPolyadicDecomposition<dimension, space, data_t>& input)
+{
+  BOBA_CALI_MARK
+  static_assert(dimension > 0, "CPD to Tucker conversion requires at least one dimension");
+  const auto rank = input.rank();
+  size_t core_size = 1;
+  for (size_t d = 0; d < dimension; d++)
+  {
+    if (rank > 0 && core_size > std::numeric_limits<size_t>::max() / sizeof(data_t) / rank)
+    {
+      throw std::length_error("CPD to Tucker core allocation size overflows");
+    }
+    core_size *= rank;
+    boba_always_assert_equal(input.m_cores[d].cols(), rank, "CPD factor rank must match its weights");
+  }
+
+  Tucker<dimension, space, data_t> output(input.sizes());
+  output.rename(input.name() + "_tucker");
+  if (rank == 0)
+  {
+    output.fill_with_zeros();
+    return output;
+  }
+
+  output.cores = input.m_cores;
+  output.R_core.resize(filled_array<dimension>(rank));
+  output.R_core.fill_with_zeros();
+  auto core_view = output.R_core.view();
+  auto weights_view = input.m_weights.const_view();
+  boba::loop<space, 1>(rank, [=] __boba_host_device__(size_t r)
+  {
+    // filled_array(r) -> {r, r, r, r..., r} which indexes the core diagonal
+    core_view(filled_array<dimension>(r)) = weights_view(r);
+  });
+  return output;
+}
 
 /**
  * \param[in] tensor Tensor to compress.

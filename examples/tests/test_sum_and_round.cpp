@@ -8,6 +8,51 @@
 constexpr boba::execution_space space = ::boba::default_execution_space;
 constexpr boba::tictoc_units tictoc_units = boba::tictoc_units::milliseconds;
 
+void check_tucker_addition_and_limits(const boba::Tucker<3, space, double>& A, bool& check)
+{
+  auto B = A;
+  B.fill_with(2.0);
+  auto expected = A.decompress() + B.decompress();
+  auto sum = A + B;
+  pass_or_fail(check, boba::norm_difference_frobenius(sum.decompress(), expected), 1.0e-10);
+  auto in_place = A;
+  in_place += B;
+  pass_or_fail(check, boba::norm_difference_frobenius(in_place.decompress(), expected), 1.0e-10);
+  auto self = A;
+  self += self;
+  pass_or_fail(check, boba::norm_difference_frobenius(self.decompress(), 2.0 * A.decompress()), 1.0e-10);
+  auto zero = A;
+  zero.fill_with_zeros();
+  pass_or_fail(check, boba::norm_difference_frobenius((A + zero).decompress(), A.decompress()), 1.0e-10);
+  pass_or_fail(check, boba::norm_difference_frobenius((zero + A).decompress(), A.decompress()), 1.0e-10);
+
+  auto repeated = A;
+  for (size_t d = 0; d < 3; d++)
+  {
+    repeated.max_ranks[d + 1] = A.R_core.sizes(d);
+  }
+  for (size_t step = 0; step < 3; step++)
+  {
+    repeated += A;
+    repeated.round();
+    for (size_t d = 0; d < 3; d++)
+    {
+      pass_or_fail_bool(check, repeated.R_core.sizes(d) <= repeated.max_ranks[d + 1]);
+    }
+    pass_or_fail(check, boba::norm_difference_frobenius(repeated.decompress(), static_cast<double>(step + 2) * A.decompress()), 1.0e-8);
+  }
+
+  auto truncated = A;
+  truncated.max_ranks[1] = 1;
+  truncated.max_ranks[2] = 2;
+  truncated.max_ranks[3] = 2;
+  truncated.round();
+  for (size_t d = 0; d < 3; d++)
+  {
+    pass_or_fail_bool(check, truncated.R_core.sizes(d) <= truncated.max_ranks[d + 1]);
+  }
+}
+
 template <typename format_t>
 void check_sum_and_round_interfaces(
   bool& check,
@@ -187,6 +232,7 @@ int main(int argc, char* argv[])
     auto reference_result = 6.0 * tuck;
 
     check_sum_and_round_interfaces(check, tuck, reference_result);
+    check_tucker_addition_and_limits(tuck, check);
   }
 
   //

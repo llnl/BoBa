@@ -1119,6 +1119,9 @@
       skip: []
 
   test_cp:
+    test_cpd_to_tucker_cpu:
+       inputs: "--conversion-only"
+       skip: [cuda, hip]
     test_cp_1:
        inputs: "--dimension 1"
        skip: []
@@ -1772,5 +1775,8 @@
       skip: []
 
   test_sum_and_round:
+    test_tucker_addition_and_rank_limits_cpu:
+      inputs: "--resolution 4"
+      skip: [cuda, hip]
     test_sum_and_round:
       skip: []

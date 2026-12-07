@@ -27,6 +27,7 @@ struct Tucker
   // -------------------------------------------------------------------------------------
 
   std::string m_name = "Tucker";
+  /// Mode d uses max_ranks[d + 1]; slot zero is unused, matching TensorTrain's layout.
   ::boba::Array<size_t, dimension + 1> max_ranks = ::boba::filled_array<dimension + 1>(highest_value<size_t>());
 
   real_data_t svd_tolerance_relative = static_cast<real_data_t>(1.0e-12);
@@ -612,6 +613,8 @@ struct Tucker
       SVD<space, data_t> svd;
       svd.tolerance_relative = svd_tolerance_relative;
       svd.tolerance_absolute = svd_tolerance_absolute;
+      boba_always_assert_positive(max_ranks[d + 1], "Tucker mode rank limit must be positive");
+      svd.max_kept_singular_values = max_ranks[d + 1];
 
       svd(unfold_right);
       U_matrices[d] = svd.U;
