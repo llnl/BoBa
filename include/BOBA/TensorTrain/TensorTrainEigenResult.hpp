@@ -27,6 +27,12 @@ struct TensorTrainEigenResult
   size_t iterative_local_solves = 0;
   /// Local LOBPCG solves that missed their tolerance; later sweeps may still converge.
   size_t unconverged_local_solves = 0;
+  /// Total LOBPCG search-space updates over all local solves.
+  size_t local_iterations = 0;
+  /// Matrix-free local operator calls, including residual-truncation trials.
+  size_t local_operator_applications = 0;
+  /// Largest local projected dimension encountered in either sweep direction.
+  size_t max_local_size = 0;
   /// Every final scaled TT residual satisfies convergence_tolerance.
   bool converged = false;
 };

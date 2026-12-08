@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "../tests/common.hpp"
+#include <chrono>
+
+double mode_weight(size_t mode, bool degenerate, bool clustered)
+{
+  return degenerate ? 1.0 : 1.0 + (clustered ? 1.0e-3 : 0.3) * static_cast<double>(mode);
+}
 
 /**
  * @brief Build a small Hermitian Hamiltonian as a sum of rank-one TT operators.
  * With L=tridiag(-1,2,-1), D=diag(j-(n-1)/2), and identities on other modes,
- * H = sum_d w_d*L_d - 10*I + 0.35*sum_d D_d*D_(d+1).
- * The last sum is present only for coupled=true. Weights are 1+0.3*d, or all
- * one for degenerate=true. There is no mesh-spacing factor in this test stencil.
+ * H = sum_d w_d*L_d - 10*I + coupling*sum_d D_d*D_(d+1).
+ * The last sum is present only for coupled=true. Weights are 1+0.3*d, all one
+ * for degenerate=true, or 1+0.001*d for clustered=true. No mesh-spacing factor.
  * For complex scalars the off-diagonals acquire conjugate phases; the spectrum
  * is preserved while the eigenvectors require complex arithmetic.
  */
 template <size_t dimension, typename data_t>
 boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
-  size_t n, bool coupled, bool degenerate)
+  size_t n, bool coupled, bool degenerate, double coupling = 0.35, bool clustered = false)
 {
   using matrix_t = boba::Matrix<boba::host_space, data_t>;
   const auto sizes = boba::filled_array<dimension>(n);
@@ -53,7 +59,7 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
       auto factor = identity;
       if (term < dimension && d == term)
       {
-        factor = data_t(degenerate ? 1.0 : 1.0 + 0.3 * static_cast<double>(d)) * laplacian;
+        factor = data_t(mode_weight(d, degenerate, clustered)) * laplacian;
       }
       if (term > dimension)
       {
@@ -74,7 +80,7 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
         {
           // Put the scalar coefficient on exactly one core of the product. Applying
           // it to both interacting cores would incorrectly square the coupling strength.
-          factor *= data_t(0.35);
+          factor *= data_t(coupling);
         }
       }
       if (term == dimension && d == 0)
@@ -91,13 +97,14 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
 
 /**
  * @brief Solve the TT problem, then verify eigenvalues, residuals, and invariant subspace.
- * Four points per mode keep dense reference calculations affordable for the explicit
- * dimensions instantiated in main. Decompression is for validation only; the solver
+ * The default four points per mode keep dense references affordable; tt_reference
+ * uses analytic eigenvalues and TT checks for larger uncoupled problems. The solver
  * receives the TT operator throughout. capped=true is a deliberate failure-to-converge
  * case, so that path checks the returned status and structural invariants instead.
  */
 template <size_t dimension, typename data_t>
-bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool degenerate, bool residual_truncation, size_t kickrank, bool capped, bool verbose)
+bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool degenerate, bool residual_truncation, size_t kickrank, bool capped, bool verbose,
+                 size_t points, double coupling, bool clustered, bool tt_reference, size_t local_iterations, size_t direct_size)
 {
   using matrix_t = boba::Matrix<boba::host_space, data_t>;
   bool check = true;
@@ -105,20 +112,24 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
   // 1. Configure the solve. states controls the number of simultaneous eigenvectors;
 
   // sites controls the local optimization width. They are independent choices.
-  const auto a = make_hamiltonian<dimension, data_t>(4, coupled, degenerate);
+  if (points < 2 || !std::isfinite(coupling) || (tt_reference && coupled))
+  {
+    throw std::invalid_argument("Require points >= 2, finite coupling, and an uncoupled operator for the TT reference");
+  }
+  const auto a = make_hamiltonian<dimension, data_t>(points, coupled, degenerate, coupling, clustered);
   std::mt19937 generator(7891);
-  boba::TensorTrainDMRGEigen<data_t> solver;
+  boba::TensorTrainDMRGEigensolver<data_t> solver;
   solver.number_eigenpairs = states;
   solver.sites_per_step = sites;
 
   // A zero dense-size threshold requests LOBPCG, but local dimensions below 5*states
   // still use the solver's mandatory dense fallback. The default large threshold
   // makes all local solves dense for these small demonstration problems.
-  solver.max_direct_solve_size = iterative ? 0 : 10000;
+  solver.max_direct_solve_size = iterative ? 0 : direct_size;
   solver.max_sweeps = capped ? 1 : 30;
   solver.max_allowed_ranks = capped ? 1 : 32;
   solver.kickrank = kickrank;
-  solver.local_max_iterations = 200;
+  solver.local_max_iterations = local_iterations;
   solver.convergence_tolerance = 1.0e-8;
 
   // Keep compression tighter than the requested residual so ordinary success cases
@@ -126,7 +137,60 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
   solver.truncation_tolerance = 1.0e-11;
   solver.residual_truncation = residual_truncation;
   solver.verbose = verbose;
+  const auto started = std::chrono::steady_clock::now();
   const auto result = solver.solve(a, generator);
+  const double solve_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  std::cout << "solve_seconds " << solve_seconds << ", sweeps " << result.sweeps
+            << ", max_local_size " << result.max_local_size
+            << ", local_iterations " << result.local_iterations
+            << ", local_operator_applications " << result.local_operator_applications << '\n';
+
+  // Analytic eigenvalues and fresh TT residuals avoid a dense global reference.
+  if (tt_reference)
+  {
+    std::vector<double> analytic;
+    const boba::Multiindexer<dimension> modes(boba::filled_array<dimension>(points));
+    for (size_t mode = 0; mode < modes.size(); ++mode)
+    {
+      const auto indices = modes.multiindex(mode);
+      double value = -10.0;
+      for (size_t d = 0; d < dimension; ++d)
+      {
+        value += mode_weight(d, degenerate, clustered) *
+                 (2.0 - 2.0 * std::cos(boba::pi * static_cast<double>(indices[d] + 1) / static_cast<double>(points + 1)));
+      }
+      analytic.push_back(value);
+    }
+    std::sort(analytic.begin(), analytic.end());
+    pass_or_fail_bool(check, result.converged);
+    const auto values = result.eigenvalues.const_view();
+    const auto reported = result.residuals.const_view();
+    for (size_t state = 0; state < states; ++state)
+    {
+      const auto& vector = result.eigenvectors[state];
+      const double residual = boba::norm_frobenius(a * vector - vector * data_t(values(state))) /
+                              std::max(1.0, std::abs(values(state)));
+      pass_or_fail(check, values(state) - analytic[state], 1.0e-7);
+      pass_or_fail(check, residual, 1.0e-8);
+      pass_or_fail(check, residual - reported(state), 1.0e-10);
+      pass_or_fail(check, boba::norm_frobenius(vector) - 1.0, 1.0e-10);
+      for (size_t other = 0; other < state; ++other)
+      {
+        auto conjugate = vector;
+        for (auto& core : conjugate.cores)
+        {
+          core = boba::get_conj(core);
+        }
+        const auto overlap = boba::inner_product(conjugate, result.eigenvectors[other]);
+        pass_or_fail(check, std::abs(overlap), 1.0e-10);
+      }
+    }
+    if (iterative)
+    {
+      pass_or_fail_bool(check, result.iterative_local_solves > 0 && result.local_iterations > 0);
+    }
+    return check;
+  }
 
   // 2. Recover the full small operator and all returned states for independent
   // checks. Dense matrix columns use the same physical-mode flattening as the
@@ -182,15 +246,15 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
       // Enumerate sums of these 1D values, with mode weights and the -10 shift,
       // then sort; tensor-product enumeration is not generally spectral order.
       std::vector<double> analytic;
-      const boba::Multiindexer<dimension> modes(boba::filled_array<dimension>(4_z));
+      const boba::Multiindexer<dimension> modes(boba::filled_array<dimension>(points));
       for (size_t mode = 0; mode < modes.size(); ++mode)
       {
         const auto indices = modes.multiindex(mode);
         double value = -10.0;
         for (size_t d = 0; d < dimension; ++d)
         {
-          const double weight = degenerate ? 1.0 : 1.0 + 0.3 * static_cast<double>(d);
-          value += weight * (2.0 - 2.0 * std::cos(boba::pi * static_cast<double>(indices[d] + 1) / 5.0));
+          const double weight = mode_weight(d, degenerate, clustered);
+          value += weight * (2.0 - 2.0 * std::cos(boba::pi * static_cast<double>(indices[d] + 1) / static_cast<double>(points + 1)));
         }
         analytic.push_back(value);
       }
@@ -211,7 +275,12 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
       // sizes have no unique reference projector. This condition encodes that known
       // fixture structure rather than detecting arbitrary spectral clusters.
       const auto exact = reference.eigenvectors.get_submatrix({0, matrix.rows()}, {0, states});
-      pass_or_fail(check, boba::norm_frobenius(vectors * vectors.conjugate_transpose() - exact * exact.conjugate_transpose()), 2.0e-6);
+      const auto reference_values = reference.eigenvalues.const_view();
+      const double gap = states < matrix.rows() ? reference_values(states) - reference_values(states - 1) : 1.0;
+      const double residual = boba::norm_frobenius(matrix * vectors - scaled);
+      // Subspace sensitivity grows as the gap at the selected spectral cut shrinks.
+      const double projector_tolerance = std::max(2.0e-6, 4.0 * residual / std::max(gap, 1.0e-14));
+      pass_or_fail(check, boba::norm_frobenius(vectors * vectors.conjugate_transpose() - exact * exact.conjugate_transpose()), projector_tolerance);
     }
     if (iterative && dimension > 1)
     {
@@ -238,7 +307,7 @@ bool run_edge_cases()
   std::mt19937 generator(732);
   boba::TensorTrain<3, boba::host_space, double> initial(a.core_cols());
   initial.fill_with(1.0);
-  boba::TensorTrainDMRGEigen<double> solver;
+  boba::TensorTrainDMRGEigensolver<double> solver;
   solver.sites_per_step = 1;
   solver.max_direct_solve_size = 10000;
   solver.max_sweeps = 5;
@@ -336,12 +405,263 @@ bool run_edge_cases()
   return check;
 }
 
+/** @brief Nonseparable eigenvectors and a near-zero cluster from a prescribed spectrum. */
+template <typename data_t>
+bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncation)
+{
+  using matrix_t = boba::Matrix<boba::host_space, data_t>;
+  bool check = true;
+  constexpr size_t n = 60, states = 3;
+  std::mt19937 generator(9182);
+  auto random = boba::detail::random_normal_matrix<data_t>(n, n, generator);
+  boba::QR<boba::host_space, data_t> qr;
+  qr(random);
+  boba::Vector<boba::host_space, double> spectrum({n});
+  auto spectrum_view = spectrum.view();
+  boba::loop<boba::host_space, 1>(n, [=](boba::index_t j)
+  {
+    spectrum_view(j) = j < states ? (static_cast<double>(j) - 1.0) * 1.0e-5 : static_cast<double>(j) - 2.0;
+  });
+  matrix_t scaled;
+  boba::apply_as_diagonal_right(spectrum, qr.Q, scaled);
+  const auto matrix = scaled * qr.Q.conjugate_transpose();
+  boba::TensorTrainMatrix<3, boba::host_space, data_t> a({3, 4, 5}, {3, 4, 5});
+  a.svd_tolerance_relative = 1.0e-14;
+  a.svd_tolerance_absolute = 1.0e-14;
+  auto tensor = boba::reshape_from_matrix<6>(matrix, {3, 4, 5, 3, 4, 5});
+  boba::permute(tensor, {0, 3, 1, 4, 2, 5});
+  boba::TensorTrain<3, boba::host_space, data_t> operator_train({9, 16, 25});
+  auto remainder = boba::reshape_to_matrix(tensor, {9, 400});
+  size_t rank = 1;
+  for (size_t d = 0; d < 2; ++d)
+  {
+    const size_t rows = rank * operator_train.sizes(d);
+    remainder.reshape({rows, remainder.size() / rows});
+    boba::SVD<boba::host_space, data_t> svd;
+    svd.svd_type = boba::SVD<boba::host_space, data_t>::svd_types::economical;
+    svd.tolerance_relative = 0;
+    svd.tolerance_absolute = 0;
+    svd(remainder);
+    const size_t next_rank = svd.S.size();
+    operator_train.cores[d] = boba::reshape_from_matrix<3>(svd.U, {rank, operator_train.sizes(d), next_rank});
+    remainder = svd.V.conjugate_transpose();
+    boba::apply_as_diagonal_left_in_place(svd.S, remainder);
+    rank = next_rank;
+  }
+  operator_train.cores[2] = boba::reshape_from_matrix<3>(remainder, {rank, 25, 1});
+  a.reshape_from_tt(operator_train);
+  pass_or_fail(check, boba::norm_frobenius(a.decompress() - matrix), 1.0e-10);
+  boba::TensorTrainDMRGEigensolver<data_t> solver;
+  solver.number_eigenpairs = states;
+  solver.sites_per_step = sites;
+  solver.max_direct_solve_size = iterative ? 0 : 10000;
+  solver.local_max_iterations = 300;
+  solver.max_sweeps = 40;
+  solver.max_allowed_ranks = 32;
+  solver.convergence_tolerance = 1.0e-9;
+  solver.truncation_tolerance = 1.0e-13;
+  solver.residual_truncation = residual_truncation;
+  const auto result = solver.solve(a, generator);
+  matrix_t vectors({n, states});
+  for (size_t state = 0; state < states; ++state)
+  {
+    const auto state_tensor = result.eigenvectors[state].decompress();
+    vectors.replace_submatrix({0, n}, {state, state + 1}, boba::reshape_to_matrix(state_tensor, {n, 1}));
+  }
+  pass_or_fail_bool(check, result.converged);
+  pass_or_fail(check, boba::norm_frobenius(result.eigenvalues - spectrum.get_subvector({0, states})), 1.0e-9);
+  boba::apply_as_diagonal_right(result.eigenvalues, vectors, scaled);
+  pass_or_fail(check, boba::norm_frobenius(matrix * vectors - scaled), 2.0e-9);
+  matrix_t identity({states, states});
+  identity.set_to_identity_matrix();
+  pass_or_fail(check, boba::norm_frobenius(vectors.conjugate_transpose() * vectors - identity), 1.0e-10);
+  const auto exact = qr.Q.get_submatrix({0, n}, {0, states});
+  pass_or_fail(check, boba::norm_frobenius(vectors * vectors.conjugate_transpose() - exact * exact.conjugate_transpose()), 1.0e-8);
+  if (iterative)
+  {
+    pass_or_fail_bool(check, result.iterative_local_solves > 0);
+  }
+  return check;
+}
+
+/**
+ * @brief Two interleaved entangled pairs with exact ground-state TT ranks (1,n,n^2,n,1).
+ * H=2I-P_(0,2)-P_(1,3), where P projects onto sum_j |j,j>/sqrt(n).
+ * The unique zero eigenvector is delta(i0,i2)*delta(i1,i3)/n; the next level is 1.
+ * Every cut has equal nonzero Schmidt values: n at outer cuts, n^2 at the middle.
+ */
+bool run_known_rank(size_t n, size_t states, size_t sites, bool iterative,
+                    bool residual_truncation, size_t kickrank, bool capped, size_t local_iterations)
+{
+  using matrix_t = boba::Matrix<boba::host_space, double>;
+  using operator_t = boba::TensorTrainMatrix<4, boba::host_space, double>;
+  if (n < 2 || n > 8 || states == 0 || states > 2 * n * n - 1)
+  {
+    throw std::invalid_argument("Known-rank fixture requires 2 <= points <= 8 and states <= 2*points^2-1");
+  }
+  bool check = true;
+  const auto sizes = boba::filled_array<4>(n);
+  operator_t a(sizes, sizes);
+  matrix_t identity({n, n});
+  identity.set_to_identity_matrix();
+  for (auto& core : a.cores)
+  {
+    core = boba::reshape_from_matrix<4>(identity, {1, n, n, 1});
+  }
+  a.cores[0] *= 2.0;
+  for (size_t pair = 0; pair < 2; ++pair)
+  {
+    operator_t projector(sizes, sizes);
+    for (size_t d = 0; d < 4; ++d)
+    {
+      const size_t left = d > pair && d <= pair + 2 ? n * n : 1;
+      const size_t right = d >= pair && d < pair + 2 ? n * n : 1;
+      projector.cores[d].resize({left, n, n, right});
+      auto view = projector.cores[d].view();
+      boba::loop<boba::host_space, 1>(view.size(), [=](boba::index_t idx)
+      {
+        const auto [l, row, col, r] = view.multiindex(idx);
+        double value = 0.0;
+        if (d == pair || d == pair + 2)
+        {
+          const size_t bond = d == pair ? r : l;
+          if (row == bond % n && col == bond / n)
+          {
+            value = d == pair ? 1.0 / static_cast<double>(n) : 1.0;
+          }
+        }
+        else if (row == col && l == r)
+        {
+          value = 1.0;
+        }
+        view(idx) = value;
+      });
+    }
+    a -= projector;
+  }
+  boba::TensorTrainDMRGEigensolver<double> solver;
+  solver.number_eigenpairs = states;
+  solver.sites_per_step = sites;
+  solver.max_direct_solve_size = iterative ? 0 : 10000;
+  solver.max_allowed_ranks = capped ? n * n - 1 : n * n;
+  solver.max_sweeps = capped ? 2 : 40;
+  solver.kickrank = kickrank;
+  solver.local_max_iterations = local_iterations;
+  solver.convergence_tolerance = 1.0e-9;
+  solver.truncation_tolerance = 1.0e-12;
+  solver.residual_truncation = residual_truncation;
+  std::mt19937 generator(6132);
+  const auto started = std::chrono::steady_clock::now();
+  const auto result = solver.solve(a, generator);
+  std::cout << "solve_seconds " << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
+            << ", sweeps " << result.sweeps << ", max_local_size " << result.max_local_size
+            << ", local_iterations " << result.local_iterations
+            << ", local_operator_applications " << result.local_operator_applications << '\n';
+  const auto values = result.eigenvalues.const_view();
+  matrix_t vectors({n * n * n * n, states});
+  for (size_t state = 0; state < states; ++state)
+  {
+    const auto tensor = result.eigenvectors[state].decompress();
+    const auto input = tensor.const_view();
+    auto image = tensor;
+    auto output = image.view();
+    // Independent pair-projector action, without using the MPO contractions.
+    boba::loop<boba::host_space, 1>(output.size(), [=](boba::index_t idx)
+    {
+      const auto [i0, i1, i2, i3] = output.multiindex(idx);
+      double value = 2.0 * input(idx);
+      for (size_t j = 0; j < n; ++j)
+      {
+        if (i0 == i2)
+        {
+          value -= input({j, i1, j, i3}) / static_cast<double>(n);
+        }
+        if (i1 == i3)
+        {
+          value -= input({i0, j, i2, j}) / static_cast<double>(n);
+        }
+      }
+      output(idx) = value;
+    });
+    vectors.replace_submatrix({0, vectors.rows()}, {state, state + 1}, boba::reshape_to_matrix(tensor, {tensor.size(), 1}));
+    if (!capped)
+    {
+      pass_or_fail(check, values(state) - (state == 0 ? 0.0 : 1.0), 1.0e-8);
+      pass_or_fail(check, boba::norm_frobenius(image - values(state) * tensor), 1.0e-8);
+    }
+    if (state == 0 && !capped)
+    {
+      double overlap = 0.0;
+      for (size_t i = 0; i < n; ++i)
+      {
+        for (size_t j = 0; j < n; ++j)
+        {
+          overlap += input({i, j, i, j}) / static_cast<double>(n);
+        }
+      }
+      pass_or_fail(check, std::abs(overlap) - 1.0, 1.0e-10);
+      size_t rows = 1;
+      for (size_t cut = 1; cut < 4; ++cut)
+      {
+        rows *= n;
+        const size_t expected_rank = cut == 2 ? n * n : n;
+        auto unfolding = boba::reshape_to_matrix(tensor, {rows, tensor.size() / rows});
+        boba::SVD<boba::host_space, double> svd;
+        svd.svd_type = boba::SVD<boba::host_space, double>::svd_types::economical;
+        svd.tolerance_relative = 0;
+        svd.tolerance_absolute = 0;
+        svd(unfolding);
+        auto expected = svd.S;
+        expected.fill_with(1.0 / std::sqrt(static_cast<double>(expected_rank)));
+        pass_or_fail(check, boba::norm_frobenius(svd.S - expected), 1.0e-8);
+        const auto singular = svd.S.const_view();
+        size_t numerical_rank = 0;
+        for (size_t j = 0; j < svd.S.size(); ++j)
+        {
+          if (singular(j) > 1.0e-7)
+          {
+            ++numerical_rank;
+          }
+        }
+        std::cout << "ground cut " << cut << ", expected rank " << expected_rank
+                  << ", numerical rank " << numerical_rank << '\n';
+        pass_or_fail_bool(check, numerical_rank == expected_rank);
+        pass_or_fail_bool(check, result.eigenvectors[0].ranks(cut) >= expected_rank);
+      }
+    }
+  }
+  matrix_t gram_identity({states, states});
+  gram_identity.set_to_identity_matrix();
+  pass_or_fail(check, boba::norm_frobenius(vectors.conjugate_transpose() * vectors - gram_identity), 1.0e-10);
+  if (capped)
+  {
+    // H >= I-|ground><ground|, and a rank-(n^2-1) cut loses at least 1/n^2 fidelity.
+    pass_or_fail_bool(check, !result.converged);
+    pass_or_fail_bool(check, values(0) >= 1.0 / static_cast<double>(n * n) - 1.0e-8);
+    for (const auto& vector : result.eigenvectors)
+    {
+      pass_or_fail_bool(check, vector.ranks(2) <= solver.max_allowed_ranks);
+    }
+  }
+  else
+  {
+    pass_or_fail_bool(check, result.converged);
+    if (iterative)
+    {
+      pass_or_fail_bool(check, result.iterative_local_solves > 0);
+    }
+  }
+  return check;
+}
+
 int main(int argc, char** argv)
 {
   // The CLI selects both a demonstration and a CI fixture. Keep the state count
   // separate from sweep width so all scalar/block and one-/two-site combinations
   // exercise the same public solver interface.
-  size_t states = 1, sites = 2, dimension = 3, kickrank = 0;
+  size_t states = 1, sites = 2, dimension = 3, kickrank = 0, points = 4, local_iterations = 200, direct_size = 10000;
+  double coupling = 0.35;
+  bool clustered = false, tt_reference = false, prescribed_spectrum = false, known_rank = false;
   bool iterative = false, coupled = false, degenerate = false, complex_data = false;
   bool residual_truncation = false, capped = false, verbose = false, edge_cases = false;
   boba::argparser args(argc, argv);
@@ -357,6 +677,14 @@ int main(int argc, char** argv)
   args.add_optional_argument(capped, "-q", "--capped", "Verify non-convergence with rank one and one sweep");
   args.add_optional_argument(verbose, "-v", "--verbose", "Print sweep diagnostics");
   args.add_optional_argument(edge_cases, "", "--edge_cases", "Check initial states and invalid inputs");
+  args.add_optional_argument(points, "", "--points", "Physical points per mode");
+  args.add_optional_argument(coupling, "", "--coupling", "Strength of adjacent diagonal interactions");
+  args.add_optional_argument(clustered, "", "--clustered", "Split the first excited cluster by small unequal weights");
+  args.add_optional_argument(tt_reference, "", "--tt_reference", "Use analytic eigenvalues and TT residuals without decompression (uncoupled)");
+  args.add_optional_argument(local_iterations, "", "--local_iterations", "Local LOBPCG iteration budget");
+  args.add_optional_argument(direct_size, "", "--direct_size", "Dense local dimension threshold");
+  args.add_optional_argument(prescribed_spectrum, "", "--prescribed_spectrum", "Random eigenvectors, unequal mode sizes, and three clustered near-zero eigenvalues");
+  args.add_optional_argument(known_rank, "", "--known_rank", "Interleaved entangled pairs with exact ground TT ranks (1,n,n^2,n,1), real scalars");
   args.parse_check();
   boba::init();
   bool check = false;
@@ -365,25 +693,38 @@ int main(int argc, char** argv)
     // TT dimension is a template parameter, so dispatch only to explicitly compiled
     // cases. One mode exercises the no-bond boundary case; three/four modes exercise
     // internal transfers. The four-mode instantiation here covers real scalars only.
-    if (edge_cases)
+    if (known_rank)
+    {
+      if (complex_data)
+      {
+        throw std::invalid_argument("Known-rank fixture currently uses real scalars");
+      }
+      check = run_known_rank(points, states, sites, iterative, residual_truncation, kickrank, capped, local_iterations);
+    }
+    else if (prescribed_spectrum)
+    {
+      check = complex_data ? run_prescribed_spectrum<std::complex<double>>(sites, iterative, residual_truncation)
+                           : run_prescribed_spectrum<double>(sites, iterative, residual_truncation);
+    }
+    else if (edge_cases)
     {
       check = run_edge_cases();
     }
     else if (dimension == 1)
     {
       check = complex_data
-                ? run_example<1, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose)
-                : run_example<1, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose);
+                ? run_example<1, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size)
+                : run_example<1, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
     }
     else if (dimension == 3)
     {
       check = complex_data
-                ? run_example<3, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose)
-                : run_example<3, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose);
+                ? run_example<3, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size)
+                : run_example<3, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
     }
     else if (dimension == 4 && !complex_data)
     {
-      check = run_example<4, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose);
+      check = run_example<4, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
     }
     else
     {

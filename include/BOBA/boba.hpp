@@ -148,5 +148,5 @@
 #include "BOBA/TensorTrain/TensorTrainAMEN.hpp"
 #include "BOBA/TensorTrain/TensorTrainAMENBlock.hpp"
 #include "BOBA/TensorTrain/TensorTrainDMRG.hpp"
-#include "BOBA/TensorTrain/TensorTrainDMRGEigen.hpp"
+#include "BOBA/TensorTrain/TensorTrainDMRGEigensolver.hpp"
 // clang-format on

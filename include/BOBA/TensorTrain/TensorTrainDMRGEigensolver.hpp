@@ -66,7 +66,7 @@ namespace boba
  * `TensorTrainMatrix<dimension, host_space, double>` named a:
  * @code{.cpp}
  * std::mt19937 generator(7891);
- * boba::TensorTrainDMRGEigen<double> solver;
+ * boba::TensorTrainDMRGEigensolver<double> solver;
  * solver.number_eigenpairs = 3;
  * solver.sites_per_step = 1;
  * auto result = solver.solve(a, generator);
@@ -77,7 +77,7 @@ namespace boba
  * additional cases; --iterative selects LOBPCG where the local dimension permits.
  */
 template <typename data_t>
-struct TensorTrainDMRGEigen
+struct TensorTrainDMRGEigensolver
 {
   using real_t = real_type_t<data_t>;
   using matrix_t = Matrix<host_space, data_t>;
@@ -157,6 +157,7 @@ struct TensorTrainDMRGEigen
     random_generator_t& generator) const
   {
     // 1. Validate the shared TT chain before constructing local projection spaces.
+    BOBA_CALI_BEGIN("dmrg_eigen_solve");
     validate(a);
     if (initial.sizes() != a.core_cols() || initial.ranks(0) != 1 || initial.ranks(dimension) != 1)
     {
@@ -240,7 +241,7 @@ struct TensorTrainDMRGEigen
       result.sweeps = sweep + 1;
       if (verbose)
       {
-        std::cout << "TensorTrainDMRGEigen: sweep " << result.sweeps
+        std::cout << "TensorTrainDMRGEigensolver: sweep " << result.sweeps
                   << ", residual " << result.residuals.max_reduce()
                   << ", ranks " << result.eigenvectors.front().ranks_string() << std::endl;
       }
@@ -259,6 +260,7 @@ struct TensorTrainDMRGEigen
         update(a, x, left, right, center, end - 1, width, false, result, generator);
       }
     }
+    BOBA_CALI_END("dmrg_eigen_solve");
     return result;
   }
 
@@ -316,6 +318,7 @@ private:
    */
   static core_t environment(const core_t& previous, const core_t& x, const operator_core_t& a, bool forward)
   {
+    BOBA_CALI_MARK;
     const auto conjugate = get_conj(x);
     if (forward)
     {
@@ -343,6 +346,7 @@ private:
    */
   static matrix_t apply_local(const core_t& left, const operator_core_t& a, const operator_core_t* next, const core_t& right, const matrix_t& input)
   {
+    BOBA_CALI_MARK;
     const size_t l = left.sizes(1), r = right.sizes(0), b = input.cols();
     if (next == nullptr)
     {
@@ -372,6 +376,7 @@ private:
    */
   static matrix_t local_matrix(const core_t& left, const operator_core_t& a, const operator_core_t* next, const core_t& right)
   {
+    BOBA_CALI_MARK;
     if (next == nullptr)
     {
       return bfun3_matrix(left, a, right);
@@ -405,6 +410,7 @@ private:
               TensorTrainEigenResult<dimension, data_t>& result,
               random_generator_t& generator) const
   {
+    BOBA_CALI_BEGIN("dmrg_merge");
     const size_t last = i + width - 1;
     const size_t l = x.cores[i].sizes(0), r = x.cores[last].sizes(2);
     const size_t n = x.sizes(i), m = width == 2 ? x.sizes(last) : 1;
@@ -439,22 +445,27 @@ private:
     // LOBPCG's trial space can contain about 3*b vectors. The 5*b threshold is a
     // practical small-problem fallback, shared with LOBPCG, rather than a TT rank rule.
     const operator_core_t* next = width == 2 ? &a.cores[last] : nullptr;
+    result.max_local_size = std::max(result.max_local_size, center.rows());
     auto apply = [&](const matrix_t& input)
     {
+      ++result.local_operator_applications;
       return apply_local(left[i], a.cores[i], next, right[last + 1], input);
     };
     Vector<host_space, real_t> values;
     if (center.rows() < max_direct_solve_size || center.rows() / number_eigenpairs < 5)
     {
+      BOBA_CALI_SWITCH("dmrg_merge", "dmrg_dense_solve");
       const auto matrix = local_matrix(left[i], a.cores[i], next, right[last + 1]);
       HermitianEigen<host_space, data_t> eig;
       eig(matrix);
       center = eig.eigenvectors.get_submatrix({0, center.rows()}, {0, number_eigenpairs});
       values = eig.eigenvalues.get_subvector({0, number_eigenpairs});
       ++result.dense_local_solves;
+      BOBA_CALI_SWITCH("dmrg_dense_solve", "dmrg_local_solve");
     }
     else
     {
+      BOBA_CALI_SWITCH("dmrg_merge", "dmrg_iterative_solve");
       LOBPCG<data_t> solver;
       solver.max_iterations = local_max_iterations;
 
@@ -468,6 +479,7 @@ private:
       // Reuse the incoming center as the initial Ritz block. A local iteration
       // limit still supplies a usable update; subsequent sweeps may improve it.
       auto local = solver.solve(apply, center);
+      result.local_iterations += local.iterations;
       center = std::move(local.eigenvectors);
       values = std::move(local.eigenvalues);
       ++result.iterative_local_solves;
@@ -475,10 +487,12 @@ private:
       {
         ++result.unconverged_local_solves;
       }
+      BOBA_CALI_SWITCH("dmrg_iterative_solve", "dmrg_local_solve");
     }
     if (width == 1 && ((forward && last + 1 == dimension) || (!forward && i == 0)))
     {
       // At the terminal site there is no neighboring core to receive a factor.
+      BOBA_CALI_END("dmrg_local_solve");
       return;
     }
 
@@ -493,6 +507,7 @@ private:
     // For the backward unfolding {2,0} makes s the fastest row index. If p,q index
     // the left/right groups, center(p+split_left*q,s) becomes unfolding(s+b*p,q).
     const size_t split_left = forward ? l * n : (width == 2 ? l * n : l);
+    BOBA_CALI_SWITCH("dmrg_local_solve", "dmrg_split_svd");
     const size_t split_right = center.rows() / split_left;
     auto unfolding = forward
                        ? reshape(center, {split_left, split_right * number_eigenpairs})
@@ -506,6 +521,7 @@ private:
     svd.tolerance_relative = 0;
     svd.tolerance_absolute = 0;
     svd(unfolding);
+    BOBA_CALI_SWITCH("dmrg_split_svd", "dmrg_truncation");
 
     // 4. Choose the retained rank from discarded squared singular values, or
     // reconstruct candidate blocks and test their local eigen-residual instead.
@@ -562,6 +578,7 @@ private:
     // From unfolding=U*S*V^H, forward keeps U and transfers S*V^H; backward
     // keeps V^H as the right-orthonormal core and transfers U*S to the left.
     rank = std::min(rank, max_allowed_ranks);
+    BOBA_CALI_SWITCH("dmrg_truncation", "dmrg_transfer");
     svd.truncate(rank);
     auto basis = forward ? svd.U : svd.V;
     auto factor = forward ? svd.V.conjugate_transpose() : svd.U;
@@ -635,6 +652,7 @@ private:
       x.cores[last - 1].resize({x.cores[last - 1].sizes(0), x.sizes(last - 1), rank});
       right[last] = environment(right[last + 1], x.cores[last], a.cores[last], false);
     }
+    BOBA_CALI_END("dmrg_transfer");
   }
 
   /**
@@ -669,6 +687,7 @@ private:
                TensorTrainEigenResult<dimension, data_t>& result) const
   {
     // Restore an orthonormal block and diagonalize A within its current span.
+    BOBA_CALI_BEGIN("dmrg_certify_ritz");
     // Separate SVD truncations can spoil mutual orthogonality. Losing a whole
     // state is an error: silently returning a smaller block would violate b.
     auto basis = detail::orthogonal_basis(center);
@@ -698,6 +717,7 @@ private:
     auto residual_view = result.residuals.view();
     result.eigenvectors.clear();
     result.converged = true;
+    BOBA_CALI_SWITCH("dmrg_certify_ritz", "dmrg_certify_residuals");
     for (size_t state = 0; state < number_eigenpairs; ++state)
     {
       auto vector = x;
@@ -714,6 +734,7 @@ private:
       result.converged = result.converged && std::isfinite(error) && error <= convergence_tolerance;
       result.eigenvectors.push_back(std::move(vector));
     }
+    BOBA_CALI_END("dmrg_certify_residuals");
   }
 };
 } // namespace boba

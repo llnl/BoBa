@@ -74,6 +74,60 @@
       # also force multiple sweeps with residual truncation, checking the reverse path.
       inputs: "--edge_cases"
       skip: [cuda, hip]
+    dmrg_eig_strong_coupling:
+      inputs: "--dimension 4 --points 4 --states 3 --coupled --coupling 2"
+      skip: [cuda, hip]
+    dmrg_eig_strong_coupling_iterative:
+      inputs: "--states 3 --points 5 --coupled --coupling 2 --iterative"
+      skip: [cuda, hip]
+    dmrg_eig_close_cluster:
+      # The complete first excited cluster is split by unequal weights of order 1e-3.
+      inputs: "--states 4 --clustered --iterative"
+      skip: [cuda, hip]
+    dmrg_eig_complex_close_cluster:
+      inputs: "--states 4 --clustered --complex --sites 1"
+      skip: [cuda, hip]
+    dmrg_eig_large_tt_reference:
+      # 12^4 states; validation never assembles the 20736-by-20736 operator.
+      inputs: "--dimension 4 --points 12 --states 3 --iterative --tt_reference"
+      skip: [cuda, hip]
+    dmrg_eig_large_one_site_tt_reference:
+      inputs: "--dimension 4 --points 12 --states 3 --sites 1 --iterative --tt_reference"
+      skip: [cuda, hip]
+    dmrg_eig_complex_tt_reference:
+      inputs: "--points 8 --states 3 --complex --iterative --tt_reference"
+      skip: [cuda, hip]
+    dmrg_eig_small_modes_large_block:
+      inputs: "--points 2 --states 4 --sites 1 --degenerate"
+      skip: [cuda, hip]
+    dmrg_eig_prescribed_near_zero:
+      inputs: "--prescribed_spectrum --iterative"
+      skip: [cuda, hip]
+    dmrg_eig_complex_prescribed_near_zero:
+      inputs: "--prescribed_spectrum --complex --sites 1 --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank4:
+      inputs: "--known_rank --points 2"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank16_iterative:
+      inputs: "--known_rank --points 4 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank16_dense:
+      inputs: "--known_rank --points 4 --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank16_one_site_block:
+      inputs: "--known_rank --points 4 --states 3 --sites 1 --iterative"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank16_residual_truncation:
+      inputs: "--known_rank --points 4 --states 3 --sites 1 --iterative --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank36:
+      inputs: "--known_rank --points 6 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_known_rank_insufficient_cap:
+      # A central rank cap of 15 cannot represent the rank-16 unique ground state.
+      inputs: "--known_rank --points 4 --iterative --capped"
+      skip: [cuda, hip]
 
   tutorial_0_objects_loops:
     tutorial_0_objects_loops:
