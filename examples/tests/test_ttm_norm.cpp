@@ -13,6 +13,50 @@ constexpr boba::tictoc_units tictoc_units = boba::tictoc_units::milliseconds;
    Tests for tensor train and tensor train matrix norms.
 */
 
+void test_kronecker_sum(bool& check)
+{
+  boba::Matrix<boba::host_space, double> a({2, 2}), b({3, 3});
+  a.fill_with(1.0);
+  a.fill_diagonal(0, 2.0);
+  b.fill_with(0.5);
+  b.fill_diagonal(0, -1.0);
+  const boba::Array<boba::Matrix<space, double>, 2> factors{a, b};
+  const auto op = boba::make_ttm_kronecker_sum(factors);
+
+  const boba::Multiindexer<2> modes({2, 3});
+  boba::Matrix<boba::host_space, double> reference({6, 6});
+  auto reference_view = reference.view();
+  const auto a_view = a.const_view();
+  const auto b_view = b.const_view();
+  for (size_t row = 0; row < 6; ++row)
+  {
+    const auto [rx, ry] = modes.multiindex(row);
+    for (size_t col = 0; col < 6; ++col)
+    {
+      const auto [cx, cy] = modes.multiindex(col);
+      reference_view({row, col}) = (ry == cy ? a_view({rx, cx}) : 0.0) +
+                                   (rx == cx ? b_view({ry, cy}) : 0.0);
+    }
+  }
+  const boba::Matrix<space, double> expected_matrix(reference);
+  pass_or_fail(check, boba::norm_difference_inf(op.decompress(), expected_matrix), 1.0e-12);
+
+  boba::Tensor<2, space, double> input({2, 3});
+  input.fill_with_random();
+  boba::Vector<space, double> vector_input({input.size()});
+  vector_input.reshape(input);
+  const auto expected_vector = expected_matrix * vector_input;
+  boba::Tensor<2, space, double> expected(input.sizes());
+  expected.reshape(expected_vector);
+  pass_or_fail(check, boba::norm_difference_inf(
+    op.TensorTrainMatrix_vector_multiply(input, false), expected), 1.0e-12);
+  pass_or_fail(check, boba::norm_difference_inf(
+    op.TensorTrainMatrix_vector_multiply(input, true), expected), 1.0e-12);
+  pass_or_fail(check, boba::norm_difference_inf(op * vector_input, expected_vector), 1.0e-12);
+  const auto train_input = boba::compress_to_TensorTrain(input);
+  pass_or_fail(check, boba::norm_difference_inf((op * train_input).decompress(), expected), 1.0e-12);
+}
+
 int main(int argc, char* argv[])
 {
 
@@ -42,6 +86,8 @@ int main(int argc, char* argv[])
                              "Number of columns to test.");
 
   args.parse_check();
+
+  test_kronecker_sum(check);
 
   //
   // Test norm frobenius

@@ -8,7 +8,7 @@ double mode_weight(size_t mode, bool degenerate, bool clustered)
 }
 
 /**
- * @brief Build a small Hermitian Hamiltonian as a sum of rank-one TT operators.
+ * @brief Build a small Hermitian Hamiltonian from local operators and pair interactions.
  * With L=tridiag(-1,2,-1), D=diag(j-(n-1)/2), and identities on other modes,
  * H = sum_d w_d*L_d - 10*I + coupling*sum_d D_d*D_(d+1).
  * The last sum is present only for coupled=true. Weights are 1+0.3*d, all one
@@ -22,7 +22,6 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
 {
   using matrix_t = boba::Matrix<boba::host_space, data_t>;
   const auto sizes = boba::filled_array<dimension>(n);
-  boba::TensorTrainMatrix<dimension, boba::host_space, data_t> a(sizes, sizes);
 
   // Build the one-dimensional stencil. Conjugate phases preserve Hermiticity
   // and are a unitary change of basis, leaving the Dirichlet spectrum unchanged.
@@ -43,24 +42,22 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
     laplacian_view({i, i + 1}) = -boba::conj(phase);
   });
 
-  // Sum rank-one operator products, with term indices organized as follows:
-  //   [0,dimension)        one weighted Laplacian per physical mode;
-
-  //   dimension           the -10*I shift, making low eigenvalues negative;
-
-  //   dimension+1 onward  one D_d*D_(d+1) interaction per adjacent pair.
   // Equal weights give repeated levels in the uncoupled Kronecker sum. Coupling
   // makes the eigenvectors nonseparable, requiring the TT solver to adapt its bases.
-  for (size_t term = 0; term < dimension + 1 + (coupled ? dimension - 1 : 0); ++term)
+  boba::Array<matrix_t, dimension> local_operators;
+  for (size_t d = 0; d < dimension; ++d)
+  {
+    local_operators[d] = data_t(mode_weight(d, degenerate, clustered)) * laplacian;
+  }
+  auto a = boba::make_ttm_kronecker_sum(local_operators);
+
+  // Add the -10*I shift and optional adjacent-mode interactions.
+  for (size_t term = dimension; term < dimension + 1 + (coupled ? dimension - 1 : 0); ++term)
   {
     boba::TensorTrainMatrix<dimension, boba::host_space, data_t> product(sizes, sizes);
     for (size_t d = 0; d < dimension; ++d)
     {
       auto factor = identity;
-      if (term < dimension && d == term)
-      {
-        factor = data_t(mode_weight(d, degenerate, clustered)) * laplacian;
-      }
       if (term > dimension)
       {
         const size_t neighbor = term - dimension - 1;

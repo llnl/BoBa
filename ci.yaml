@@ -1225,6 +1225,10 @@
       inputs: "--rows 10 --columns 6"
     rectangular_transpose:
       inputs: "--rows 6 --columns 10"
+    kronecker_sum_lowmem:
+      inputs: "--rows 6 --columns 4"
+      environment: "TTMVEC_METHOD=LOWMEM"
+      skip: [hip]
 
   test_tt_solvers:
     test_sparse_operator_iterative:

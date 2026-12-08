@@ -247,18 +247,12 @@ struct common_ttm
     checkpoint();
     laplacian_interior.resize(sizes, sizes);
     laplacian_interior.rename("laplacian_interior");
-    laplacian_periodic.resize(sizes, sizes);
-    laplacian_periodic.rename("laplacian_periodic");
 
     advection_forward_interior.resize(sizes, sizes);
     advection_forward_interior.rename("advection_forward_interior");
-    advection_forward_periodic.resize(sizes, sizes);
-    advection_forward_periodic.rename("advection_forward_periodic");
 
     advection_backward_interior.resize(sizes, sizes);
     advection_backward_interior.rename("advection_backward_interior");
-    advection_backward_periodic.resize(sizes, sizes);
-    advection_backward_periodic.rename("advection_backward_periodic");
 
     identity.resize(sizes, sizes);
     identity.rename("identity");
@@ -303,35 +297,26 @@ struct common_ttm
       identity_boundary.cores[d] = identity_1d_boundary;
 
       boba::TensorTrainMatrix<dimension, space, double> laplacian_interior_temp(sizes, sizes);
-      boba::TensorTrainMatrix<dimension, space, double> laplacian_periodic_temp(sizes, sizes);
 
       boba::TensorTrainMatrix<dimension, space, double> advection_forward_interior_temp(sizes, sizes);
-      boba::TensorTrainMatrix<dimension, space, double> advection_forward_periodic_temp(sizes, sizes);
 
       boba::TensorTrainMatrix<dimension, space, double> advection_backward_interior_temp(sizes, sizes);
-      boba::TensorTrainMatrix<dimension, space, double> advection_backward_periodic_temp(sizes, sizes);
 
       laplacian_interior_temp.fill_with_zeros();
-      laplacian_periodic_temp.fill_with_zeros();
 
       advection_forward_interior_temp.fill_with_zeros();
-      advection_forward_periodic_temp.fill_with_zeros();
 
       advection_backward_interior_temp.fill_with_zeros();
-      advection_backward_periodic_temp.fill_with_zeros();
 
       for (size_t di = 0; di < dimension; di++)
       {
         if (d == di)
         {
           laplacian_interior_temp.cores[di] = laplacian_1d_interior;
-          laplacian_periodic_temp.cores[di] = laplacian_1d_periodic;
 
           advection_forward_interior_temp.cores[di] = derivative_1d_forward_interior;
-          advection_forward_periodic_temp.cores[di] = derivative_1d_forward_periodic;
 
           advection_backward_interior_temp.cores[di] = derivative_1d_backward_interior;
-          advection_backward_periodic_temp.cores[di] = derivative_1d_backward_periodic;
 
           gradient_forward_interior[d].cores[di] = derivative_1d_forward_interior;
           gradient_forward_periodic[d].cores[di] = derivative_1d_forward_periodic;
@@ -343,14 +328,11 @@ struct common_ttm
         {
           checkpoint();
           laplacian_interior_temp.cores[di] = identity_1d_interior;
-          laplacian_periodic_temp.cores[di] = identity_1d;
 
           checkpoint();
           advection_forward_interior_temp.cores[di] = identity_1d_interior;
-          advection_forward_periodic_temp.cores[di] = identity_1d;
 
           advection_backward_interior_temp.cores[di] = identity_1d_interior;
-          advection_backward_periodic_temp.cores[di] = identity_1d;
 
           checkpoint();
           gradient_forward_interior[d].cores[di] = identity_1d_interior;
@@ -362,14 +344,24 @@ struct common_ttm
       }
 
       laplacian_interior.TensorTrainMatrix_add(laplacian_interior_temp);
-      laplacian_periodic.TensorTrainMatrix_add(laplacian_periodic_temp);
 
       advection_forward_interior.TensorTrainMatrix_add(advection_forward_interior_temp);
-      advection_forward_periodic.TensorTrainMatrix_add(advection_forward_periodic_temp);
 
       advection_backward_interior.TensorTrainMatrix_add(advection_backward_interior_temp);
-      advection_backward_periodic.TensorTrainMatrix_add(advection_backward_periodic_temp);
     }
+
+    auto make_periodic_sum = [N](const boba::Tensor<4, space, double>& core)
+    {
+      boba::Matrix<space, double> matrix({N, N});
+      matrix.reshape(core);
+      return boba::make_ttm_kronecker_sum(boba::filled_array<dimension>(matrix));
+    };
+    laplacian_periodic = make_periodic_sum(laplacian_1d_periodic);
+    laplacian_periodic.rename("laplacian_periodic");
+    advection_forward_periodic = make_periodic_sum(derivative_1d_forward_periodic);
+    advection_forward_periodic.rename("advection_forward_periodic");
+    advection_backward_periodic = make_periodic_sum(derivative_1d_backward_periodic);
+    advection_backward_periodic.rename("advection_backward_periodic");
 
     checkpoint();
     if (scale_by_dx_factor)
