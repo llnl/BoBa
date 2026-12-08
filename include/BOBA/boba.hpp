@@ -115,6 +115,7 @@
 #include "BOBA/QuantizedTensorTrain/QuantizedTensorTrainMatrix_functions.hpp"
 #include "BOBA/QuantizedTensorTrain/QuantizedTensorTrain_utilities.hpp"
 #include "BOBA/TensorTrain/TensorTrainMatrix_utilities.hpp"
+#include "BOBA/TensorTrain/TensorTrainMatrix_sparse_compression.hpp"
 
 // Tucker
 #include "BOBA/Tucker/Tucker.hpp"

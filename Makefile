@@ -73,6 +73,7 @@ all: \
 	test_qtt_fft \
 	test_qtt_support_functions \
 	test_tensor_train_matrix \
+	test_sparse_tt \
 	test_objects \
 	test_tensor_functions \
 	test_linear_prefix_sum \
@@ -416,6 +417,20 @@ test_boba_tensor_train${NAME_FLAG}.out: test_boba_tensor_train${NAME_FLAG}.o bob
 
 test_boba_tensor_train${NAME_FLAG}.o: ${TESTS_DIR}/test_boba_tensor_train.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c ${TESTS_DIR}/test_boba_tensor_train.cpp -o test_boba_tensor_train${NAME_FLAG}.o
+
+###############################
+ifdef BOBA_CPU
+test_sparse_tt: test_sparse_tt${NAME_FLAG}.out
+
+test_sparse_tt${NAME_FLAG}.out: test_sparse_tt${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_sparse_tt${NAME_FLAG}.o: ${TESTS_DIR}/test_sparse_tt.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+else
+test_sparse_tt:
+	echo "Skipping $@${NAME_FLAG}.out (CPU/Eigen only)"
+endif
 
 ###############################
 test_simplicial_multiindexer: test_simplicial_multiindexer${NAME_FLAG}.out

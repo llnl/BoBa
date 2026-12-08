@@ -1819,6 +1819,10 @@
     test_ttmatrix:
       skip: [cuda, hip]
 
+  test_sparse_tt:
+    sparse_entry_compression:
+      skip: [cuda, hip]
+
   test_block_operator:
     test_block_operator:
       inputs: " "

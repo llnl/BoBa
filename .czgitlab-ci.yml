@@ -45,14 +45,14 @@ default:
     - dane
     - batch
   variables:
-    LLNL_SLURM_SCHEDULER_PARAMETERS: "--nodes=1 --ntasks=90 --time=00:20:00 --partition=pci --reservation=ci"
+    LLNL_SLURM_SCHEDULER_PARAMETERS: "--exclusive --nodes=1 --ntasks=90 --time=00:20:00 --partition=pci --reservation=ci"
 
 .shell_cpu_mpi:
   tags:
     - dane
     - batch
   variables:
-    LLNL_SLURM_SCHEDULER_PARAMETERS: "--nodes=1 --ntasks=11 --time=00:20:00 --partition=pci --reservation=ci"
+    LLNL_SLURM_SCHEDULER_PARAMETERS: "--exclusive --nodes=1 --ntasks=11 --time=00:20:00 --partition=pci --reservation=ci"
 
 .shell_h100:
   tags:
@@ -69,7 +69,7 @@ default:
     - tuolumne
     - batch
   variables:
-    LLNL_FLUX_SCHEDULER_PARAMETERS: "--queue pci -N 1 -n 1 "
+    LLNL_FLUX_SCHEDULER_PARAMETERS: "--exclusive --queue pci -N 1 -n 1"
     JACAMAR_SCHEDULER_DEBUG: "1"
 
 .boba_base:
