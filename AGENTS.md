@@ -53,6 +53,7 @@ This repo has two active build paths. Do not assume updating one is enough.
 - Tests typically include `examples/tests/common.hpp`.
 - Use the existing `pass_or_fail(...)`, `pass_or_fail_bool(...)`, and `final_check(check)` conventions for new tests.
 - New tests should return `final_check(check)` from `main`.
+- Every new test file and test case must explain the behavior being verified, why the case matters, and the analytic solution, independent reference, or invariant used for comparison. Explain numerical tolerances and convergence thresholds where they are not obvious. Document test helpers and entry points as functions too.
 - Before adding a brand-new test file, first check whether the changed behavior is already exercised by an existing test or miniapp and only needs additional `ci.yaml` coverage.
 - If you add a new test:
   - add a target to `Makefile`
@@ -100,13 +101,13 @@ This repo has two active build paths. Do not assume updating one is enough.
 
 ## Documentation Style
 
-- Less is more. Prefer code self-documentation for simple cases:
+- Keep documentation concise and use clear code alongside it:
   - clear names
   - small functions
   - obvious control flow
 - Do not add comments that merely restate the code line by line.
-- Document functions when the signature and implementation do not already make the behavior clear.
-- When documentation is added to functions, classes, or other APIs, use Doxygen-style comments.
+- Every new or modified function must have a concise Doxygen comment, including methods, constructors, and internal helpers. State its purpose, inputs, output or mutation, and important constraints even when the implementation is short.
+- Use Doxygen-style comments for classes and other APIs as well. Document nontrivial callbacks at their definitions, including their contract and any side effects.
 - Prioritize documentation for:
   - public or widely reused APIs
   - non-obvious invariants
@@ -116,7 +117,7 @@ This repo has two active build paths. Do not assume updating one is enough.
   - surprising preconditions or failure modes
 - Keep function documentation concise. A short summary plus a note on inputs, outputs, and important constraints is usually enough.
 - Prefer concise Doxygen blocks over long prose. Document what the API means, not what each obvious line of code does.
-- For internal helper functions, prefer improving naming and structure before adding prose.
+- Internal helpers need the same concise function documentation. Improve naming and structure alongside their comments.
 - For complicated algorithms that could be simply demonstrated with a text example, add this to the documentation
 - If a block of code is hard to understand, first see whether extracting a helper or renaming variables makes the comment unnecessary.
 
@@ -133,7 +134,7 @@ This repo has two active build paths. Do not assume updating one is enough.
 - Treat `index_t` as unsigned and avoid mixed signed/unsigned arithmetic, especially subtraction, comparisons, and assignments involving indices.
 - Use explicit casts when converting indices to signed integer or data types.
 - Leave whitespace between function definitions and match the formatting and commenting conventions of nearby files.
-- Use concise Doxygen comments for public and non-obvious functions, including important invariants and non-obvious mutation logic.
+- Use concise Doxygen comments for every new or modified function, including important invariants and non-obvious mutation logic. Keep comments aligned with behavior changes.
 - Prefer improving names and structure over adding comments that merely restate obvious code.
 - Give each independently defined public struct or class its own header file.
 - Keep shared headers limited to genuinely shared functionality and name them according to their contents.
@@ -167,7 +168,7 @@ This repo has two active build paths. Do not assume updating one is enough.
 - Avoid marketing, filler, and motivational language.
 - Summarize tradeoffs in 1 to 3 bullets when needed.
 - Ask questions before making large changes to ensure you are going in the right direction
-- Default to concise comments, add them only where logic is not obvious.
+- Give every new or modified function its required concise Doxygen comment; add inline explanations where reasoning is not obvious.
 - For code generation, prefer simple, maintainable solutions over elaborate designs.
 - Do not restate the prompt or repeat requirements unnecessarily.
 - When listing options, give the best option first and keep alternatives brief.
