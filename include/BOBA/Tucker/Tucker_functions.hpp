@@ -69,17 +69,22 @@ cumulative_sum(const Tucker<dimension, space, data_t>& pdf)
 /**
  * \brief Computes the inclusive prefix sum in the represented tensor's linear storage order.
  *
- * Dimension zero is the fastest-varying dimension. The result is the sum of one Tucker
- * term per dimension, each using the input's central core. In term `d`, earlier factors
- * contain their full column sums, factor `d` contains its inclusive prefix for `d == 0`
- * or its exclusive prefix otherwise, and later factors are unchanged.
+ * Dimension zero is the fastest-varying dimension. Term `d` uses full column sums in
+ * earlier modes, an inclusive prefix for `d == 0` or an exclusive prefix otherwise in
+ * mode `d`, and original factors in later modes. Each factor or prefix column is stored
+ * once. Full column sums are contracted into the central core, sharing one constant
+ * basis vector per mode that precedes the last mode.
  *
  * For two factors `A` and `B`, the terms use `(inclusive_prefix(A), B)` and
  * `(full_sum(A), exclusive_prefix(B))`, both with the original central core.
  * Here `full_sum(A)` repeats each column's sum along the physical index.
  *
- * The result is formed without decompression or rounding. Each output mode rank is
- * `dimension * input.get_ranks(d)`; call `round()` explicitly if compression is desired.
+ * The result is formed without decompression or rounding. For `dimension > 1`, the
+ * stored mode ranks are `r_0 + 1`, `2*r_d + 1` in interior modes, and `2*r_last`.
+ * The 1D rank is unchanged. The central core therefore has
+ * `(r_0 + 1) * prod_{0<d<last}(2*r_d + 1) * (2*r_last)` entries, compared with
+ * `dimension^dimension * prod_d(r_d)` when adding separate Tucker terms.
+ * Call `round()` explicitly if further compression is desired.
  */
 template <size_t dimension, ::boba::execution_space space, typename data_t>
 Tucker<dimension, space, data_t>
@@ -87,58 +92,102 @@ linear_prefix_sum(const Tucker<dimension, space, data_t>& input)
 {
   BOBA_CALI_MARK
 
-  auto prefix_cores = input.cores;
+  Tucker<dimension, space, data_t> output;
+  output.max_ranks = input.max_ranks;
+  output.svd_tolerance_relative = input.svd_tolerance_relative;
+  output.svd_tolerance_absolute = input.svd_tolerance_absolute;
+
+  const auto input_ranks = input.ranks();
+  Array<index_t, dimension> output_ranks;
+  Array<index_t, dimension> prefix_offsets;
+  Array<index_t, dimension> constant_columns;
+  Array<Vector<space, data_t>, dimension> full_sums;
+
   for (size_t d = 0; d < dimension; ++d)
   {
-    auto core_view = prefix_cores[d].view();
-    const index_t rows = prefix_cores[d].rows();
-    const index_t cols = prefix_cores[d].cols();
+    const index_t rank = input_ranks[d];
+    const index_t rows = input.cores[d].rows();
     const bool inclusive = d == 0;
+    const bool has_constant = d + 1 < dimension;
+    const index_t prefix_offset = inclusive ? 0_z : rank;
+    const index_t constant_column = prefix_offset + rank;
+    prefix_offsets[d] = prefix_offset;
+    constant_columns[d] = constant_column;
+    output_ranks[d] = constant_column + (has_constant ? 1_z : 0_z);
+    output.cores[d].resize({rows, output_ranks[d]});
+    full_sums[d].resize(rank);
+    auto basis_view = output.cores[d].view();
+    auto sums_view = full_sums[d].view();
+    const auto input_view = input.cores[d].const_view();
 
-    ::boba::loop<space, 1>(cols, [=] __boba_host_device__(size_t r)
+    ::boba::loop<space, 1>(rank, [=] __boba_host_device__(size_t r)
     {
       data_t prefix{};
       for (index_t i = 0; i < rows; ++i)
       {
-        const data_t value = core_view({i, r});
-        core_view({i, r}) = inclusive ? prefix + value : prefix;
+        const data_t value = input_view({i, r});
+        if (!inclusive)
+        {
+          basis_view({i, r}) = value;
+        }
+        basis_view({i, prefix_offset + r}) = inclusive ? prefix + value : prefix;
         prefix += value;
       }
+      sums_view(r) = prefix;
     });
-  }
 
-  Tucker<dimension, space, data_t> output(input);
-  output.cores[0] = prefix_cores[0];
-
-  for (size_t d = 1; d < dimension; ++d)
-  {
-    Tucker<dimension, space, data_t> term;
-    term.R_core = input.R_core;
-
-    for (size_t k = 0; k < d; ++k)
+    if (has_constant)
     {
-      term.cores[k].resize(input.cores[k].sizes());
-      auto constant_core_view = term.cores[k].view();
-      auto prefix_core_view = prefix_cores[k].const_view();
-      auto input_core_view = input.cores[k].const_view();
-      const index_t last_row = prefix_cores[k].rows() - 1;
-      const bool prefix_is_exclusive = k != 0;
-
-      // An exclusive prefix omits the final entry, so add it back for the full sum.
-      ::boba::loop<space, 2>(constant_core_view.sizes(),
-                             [=] __boba_host_device__(Array<index_t, 2> ij)
+      ::boba::loop<space, 1>(rows, [=] __boba_host_device__(size_t i)
       {
-        constant_core_view(ij) = prefix_core_view({last_row, ij[1]})
-          + (prefix_is_exclusive ? input_core_view({last_row, ij[1]}) : data_t{});
+        basis_view({i, constant_column}) = data_t{1};
       });
     }
+  }
 
-    term.cores[d] = prefix_cores[d];
-    for (size_t k = d + 1; k < dimension; ++k)
+  output.R_core.resize(output_ranks);
+  output.R_core.fill_with_zeros();
+  auto output_core_view = output.R_core.view();
+  Tensor<dimension, space, data_t> contracted_core;
+
+  for (size_t d = 0; d < dimension; ++d)
+  {
+    const auto term_core_view = d == 0 ? input.R_core.const_view() : contracted_core.const_view();
+
+    // Earlier modes use the shared constant column; this mode uses its prefix block.
+    // These index regions are disjoint across terms, so no atomic accumulation is needed.
+    ::boba::loop<space, 1>(term_core_view.size(), [=] __boba_host_device__(size_t i)
     {
-      term.cores[k] = input.cores[k];
+      auto core_index = term_core_view.multiindex(i);
+      for (size_t k = 0; k < d; ++k)
+      {
+        core_index[k] = constant_columns[k];
+      }
+      core_index[d] += prefix_offsets[d];
+      output_core_view(core_index) = term_core_view(i);
+    });
+
+    if (d + 1 < dimension)
+    {
+      auto contracted_sizes = term_core_view.sizes();
+      contracted_sizes[d] = 1;
+      Tensor<dimension, space, data_t> next_core(contracted_sizes);
+      auto next_core_view = next_core.view();
+      const auto sums_view = full_sums[d].const_view();
+      const index_t rank = input_ranks[d];
+      ::boba::loop<space, 1>(next_core_view.size(), [=] __boba_host_device__(size_t i)
+      {
+        auto core_index = next_core_view.multiindex(i);
+        data_t coefficient{};
+        for (index_t r = 0; r < rank; ++r)
+        {
+          core_index[d] = r;
+          coefficient += term_core_view(core_index) * sums_view(r);
+        }
+        next_core_view(i) = coefficient;
+      });
+      contracted_core = std::move(next_core);
     }
-    output += term;
   }
 
   output.rename(input.name() + "_linear_prefix_sum");

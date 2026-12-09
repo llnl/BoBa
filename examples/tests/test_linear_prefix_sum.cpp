@@ -37,10 +37,20 @@ void test_tucker_linear_prefix_sum(
   const boba::Tensor<dimension, space, double>& exact)
 {
   const auto tucker_result = boba::linear_prefix_sum(input);
+  boba::Array<boba::index_t, dimension> expected_ranks;
+  size_t addition_core_entries = input.R_core.size();
   for (size_t d = 0; d < dimension; ++d)
   {
-    pass_or_fail_bool(check, tucker_result.get_ranks(d) == dimension * input.get_ranks(d));
+    expected_ranks[d] = (d == 0 ? 1_z : 2_z) * input.get_ranks(d)
+      + (d + 1 < dimension ? 1_z : 0_z);
+    addition_core_entries *= dimension;
+    pass_or_fail_bool(check, tucker_result.get_ranks(d) == expected_ranks[d]);
   }
+  pass_or_fail_bool(check, tucker_result.R_core.sizes() == expected_ranks);
+  pass_or_fail_bool(check, tucker_result.R_core.size() <= addition_core_entries);
+  std::cout << " Tucker prefix sum core entries: input=" << input.R_core.size()
+            << ", addition=" << addition_core_entries
+            << ", shared_basis=" << tucker_result.R_core.size() << std::endl;
   check_linear_prefix_sum(check, input, tucker_result, original, exact);
 }
 
