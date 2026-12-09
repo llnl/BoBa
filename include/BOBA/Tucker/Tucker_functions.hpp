@@ -62,6 +62,89 @@ cumulative_sum(const Tucker<dimension, space, data_t>& pdf)
   return cdf;
 }
 
+// -------------------------------------------------------------------------------------
+// Section: Linear prefix sum
+// -------------------------------------------------------------------------------------
+
+/**
+ * \brief Computes the inclusive prefix sum in the represented tensor's linear storage order.
+ *
+ * Dimension zero is the fastest-varying dimension. The result is the sum of one Tucker
+ * term per dimension, each using the input's central core. In term `d`, earlier factors
+ * contain their full column sums, factor `d` contains its inclusive prefix for `d == 0`
+ * or its exclusive prefix otherwise, and later factors are unchanged.
+ *
+ * For two factors `A` and `B`, the terms use `(inclusive_prefix(A), B)` and
+ * `(full_sum(A), exclusive_prefix(B))`, both with the original central core.
+ * Here `full_sum(A)` repeats each column's sum along the physical index.
+ *
+ * The result is formed without decompression or rounding. Each output mode rank is
+ * `dimension * input.get_ranks(d)`; call `round()` explicitly if compression is desired.
+ */
+template <size_t dimension, ::boba::execution_space space, typename data_t>
+Tucker<dimension, space, data_t>
+linear_prefix_sum(const Tucker<dimension, space, data_t>& input)
+{
+  BOBA_CALI_MARK
+
+  auto prefix_cores = input.cores;
+  for (size_t d = 0; d < dimension; ++d)
+  {
+    auto core_view = prefix_cores[d].view();
+    const index_t rows = prefix_cores[d].rows();
+    const index_t cols = prefix_cores[d].cols();
+    const bool inclusive = d == 0;
+
+    ::boba::loop<space, 1>(cols, [=] __boba_host_device__(size_t r)
+    {
+      data_t prefix{};
+      for (index_t i = 0; i < rows; ++i)
+      {
+        const data_t value = core_view({i, r});
+        core_view({i, r}) = inclusive ? prefix + value : prefix;
+        prefix += value;
+      }
+    });
+  }
+
+  Tucker<dimension, space, data_t> output(input);
+  output.cores[0] = prefix_cores[0];
+
+  for (size_t d = 1; d < dimension; ++d)
+  {
+    Tucker<dimension, space, data_t> term;
+    term.R_core = input.R_core;
+
+    for (size_t k = 0; k < d; ++k)
+    {
+      term.cores[k].resize(input.cores[k].sizes());
+      auto constant_core_view = term.cores[k].view();
+      auto prefix_core_view = prefix_cores[k].const_view();
+      auto input_core_view = input.cores[k].const_view();
+      const index_t last_row = prefix_cores[k].rows() - 1;
+      const bool prefix_is_exclusive = k != 0;
+
+      // An exclusive prefix omits the final entry, so add it back for the full sum.
+      ::boba::loop<space, 2>(constant_core_view.sizes(),
+                             [=] __boba_host_device__(Array<index_t, 2> ij)
+      {
+        constant_core_view(ij) = prefix_core_view({last_row, ij[1]})
+          + (prefix_is_exclusive ? input_core_view({last_row, ij[1]}) : data_t{});
+      });
+    }
+
+    term.cores[d] = prefix_cores[d];
+    for (size_t k = d + 1; k < dimension; ++k)
+    {
+      term.cores[k] = input.cores[k];
+    }
+    output += term;
+  }
+
+  output.rename(input.name() + "_linear_prefix_sum");
+  return output;
+}
+
 // -------------------------------------------------------------------------
 // norms
 // -------------------------------------------------------------------------
