@@ -2,6 +2,8 @@
 
 #include "common.hpp"
 
+#include <filesystem>
+
 constexpr boba::execution_space space = boba::default_execution_space;
 constexpr boba::tictoc_units tictoc_units = boba::tictoc_units::milliseconds;
 
@@ -249,6 +251,80 @@ void initialize(::boba::HierarchicalTucker<tensor_sizes{}.size(), space, data_t>
 // Test runner
 //
 
+template <size_t dimension, boba::execution_space array_space, typename data_t>
+bool same_array(const boba::Tensor<dimension, array_space, data_t>& A,
+                const boba::Tensor<dimension, array_space, data_t>& B)
+{
+  return A.sizes() == B.sizes() && boba::norm_difference_inf(A, B) <= 0;
+}
+
+template <typename object_t>
+bool same_sparse_storage(const object_t& A, const object_t& B)
+{
+  if constexpr (requires { A.cores; })
+  {
+    for (size_t d = 0; d < A.get_number_cores(); ++d)
+    {
+      if (!same_sparse_storage(A.cores[d], B.cores[d]))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+  else if constexpr (requires { A.linear_indices(); })
+  {
+    return A.sizes() == B.sizes() && same_array(A.linear_indices(), B.linear_indices()) &&
+           same_array(A.values(), B.values());
+  }
+  else
+  {
+    bool equal = same_array(A.m_values, B.m_values);
+    if constexpr (requires { A.m_row_offsets; })
+    {
+      equal = equal && same_array(A.m_row_offsets, B.m_row_offsets);
+    }
+    if constexpr (requires { A.m_column_indices; })
+    {
+      equal = equal && same_array(A.m_column_indices, B.m_column_indices);
+    }
+    if constexpr (requires { A.m_indices; })
+    {
+      equal = equal && same_array(A.m_indices, B.m_indices);
+    }
+    if constexpr (requires { A.m_sizes; })
+    {
+      return equal && A.sizes() == B.sizes();
+    }
+    else if constexpr (requires { A.m_rows_per_block; })
+    {
+      return equal && A.m_rows_per_block == B.m_rows_per_block && A.m_cols_per_block == B.m_cols_per_block &&
+             A.m_block_grid_rows == B.m_block_grid_rows && A.m_block_grid_cols == B.m_block_grid_cols;
+    }
+    else if constexpr (requires { A.m_width; })
+    {
+      return equal && A.shape() == B.shape() && A.m_width == B.m_width;
+    }
+    else
+    {
+      return equal && A.shape() == B.shape();
+    }
+  }
+}
+
+template <size_t dimension, typename data_t>
+auto make_sparse_tensor(boba::Array<boba::index_t, dimension> sizes)
+{
+  boba::Tensor<dimension, boba::host_space, data_t> dense(sizes);
+  dense.fill_with_random();
+  auto sparse = boba::convert_to_SparseTensor(dense, [](data_t, auto indices)
+  {
+    return indices[0] % 2_z == 0;
+  });
+  sparse.set(boba::filled_array<dimension>(0_z), data_t{0});
+  return sparse;
+}
+
 template <typename tensor_sizes, typename data_t>
 struct run
 {
@@ -467,27 +543,208 @@ struct run
       }
       run_tests(test, error_measurement, check, htucker_tolerance);
     }
+
+    if ((which_test == 0) or (which_test == 11))
+    {
+      boba_print("\n Sparse matrix i/o tests");
+      run_sparse_matrix_tests<boba::COOMatrix>(prefix + "coo_" + suffix, check);
+      run_sparse_matrix_tests<boba::CSRMatrix>(prefix + "csr_" + suffix, check);
+      run_sparse_matrix_tests<boba::ELLPACKMatrix>(prefix + "ellpack_" + suffix, check);
+      run_sparse_matrix_tests<boba::BCOOMatrix>(prefix + "bcoo_" + suffix, check);
+    }
+
+    if ((which_test == 0) or (which_test == 12))
+    {
+      boba_print("\n Sparse tensor i/o tests");
+      const auto sizes = boba::to_array(tensor_sizes{});
+      boba::SparseTensor<dimension, space, data_t> test = make_sparse_tensor<dimension, data_t>(sizes);
+      test.rename(prefix + "sparse_tensor_" + suffix);
+      run_sparse_tests(test, check);
+      boba::SparseTensor<dimension, space, data_t> empty(sizes);
+      empty.rename(test.name() + "_empty");
+      run_sparse_tests(empty, check);
+      empty = {};
+      empty.rename(test.name() + "_default");
+      run_sparse_tests(empty, check);
+    }
+
+    if ((which_test == 0) or (which_test == 13))
+    {
+      boba_print("\n Sparse tensor-train matrix i/o tests");
+      const auto rows = boba::to_array(tensor_sizes{});
+      const auto cols = rows + 1_z;
+      boba::SparseTensorTrainMatrix<dimension, space, data_t> test(rows, cols);
+      for (size_t d = 0; d < dimension; ++d)
+      {
+        const boba::index_t left = d == 0 ? 1_z : 2_z;
+        const boba::index_t right = d + 1 == dimension ? 1_z : 2_z;
+        test.cores[d] = make_sparse_tensor<4, data_t>({left, rows[d], cols[d], right});
+      }
+      test.rename(prefix + "sparse_ttm_" + suffix);
+      run_sparse_tests(test, check);
+      auto block_test = boba::convert_to_BCOOTensorTrainMatrix(test);
+      block_test.rename(prefix + "bcoo_ttm_" + suffix);
+      run_sparse_tests(block_test, check);
+      test.cores[1] = boba::SparseTensor<4, space, data_t>(test.cores[1].sizes());
+      test.rename(test.name() + "_empty_core");
+      run_sparse_tests(test, check);
+      boba::SparseTensorTrainMatrix<dimension, space, data_t> empty(rows, cols);
+      empty.rename(test.name() + "_empty");
+      run_sparse_tests(empty, check);
+      boba::BCOOTensorTrainMatrix<dimension, space, data_t> empty_blocks(rows, cols);
+      empty_blocks.rename(block_test.name() + "_empty");
+      run_sparse_tests(empty_blocks, check);
+      empty = {};
+      empty.rename(test.name() + "_default");
+      run_sparse_tests(empty, check);
+      empty_blocks = {};
+      empty_blocks.rename(block_test.name() + "_default");
+      run_sparse_tests(empty_blocks, check);
+    }
+  }
+
+  template <typename object_t>
+  void run_sparse_tests(const object_t& test, bool& check, std::string filename = "")
+  {
+    auto error = [](const object_t& A, const object_t& B)
+    {
+      return same_sparse_storage(A, B) ? real_data_t{0} : real_data_t{1};
+    };
+    run_tests(test, error, check, real_data_t{1}, filename);
+
+    if constexpr (requires { test.name(); })
+    {
+      if (filename.empty())
+      {
+        filename = test.name();
+      }
+    }
+    auto overwritten = test;
+    if constexpr (requires { overwritten.values(); })
+    {
+      overwritten.values().fill_with_zeros();
+    }
+    else if constexpr (requires { overwritten.m_values; })
+    {
+      overwritten.m_values.fill_with_zeros();
+    }
+    boba::read_from_file(overwritten, filename);
+    pass_or_fail_bool(check, same_sparse_storage(overwritten, test));
+
+    const auto working_directory = std::filesystem::current_path();
+    if constexpr (!requires { test.name(); })
+    {
+      const auto default_io_directory = filename + "_default_io";
+      std::filesystem::create_directories(default_io_directory);
+      std::filesystem::current_path(default_io_directory);
+    }
+    boba::write_to_file(test);
+    boba::read_from_file(overwritten);
+    std::filesystem::current_path(working_directory);
+    pass_or_fail_bool(check, same_sparse_storage(overwritten, test));
+  }
+
+  template <template <boba::execution_space, typename> class matrix_t>
+  void run_sparse_matrix_tests(const std::string& filename, bool& check)
+  {
+    using host_matrix_t = matrix_t<boba::host_space, data_t>;
+    host_matrix_t host;
+    if constexpr (std::is_same_v<host_matrix_t, boba::BCOOMatrix<boba::host_space, data_t>>)
+    {
+      host = host_matrix_t(2_z, 3_z, 3_z, 2_z);
+      host.m_indices.resize({2_z, 2_z});
+      host.m_values.resize({2_z, 3_z, 2_z});
+    }
+    else
+    {
+      host = host_matrix_t(6_z, 8_z);
+      if constexpr (std::is_same_v<host_matrix_t, boba::COOMatrix<boba::host_space, data_t>>)
+      {
+        host.m_indices.resize({2_z, 2_z});
+        host.m_values.resize({2_z});
+      }
+      else if constexpr (std::is_same_v<host_matrix_t, boba::CSRMatrix<boba::host_space, data_t>>)
+      {
+        host.m_column_indices.resize({2_z});
+        host.m_values.resize({2_z});
+        auto offsets = host.m_row_offsets.view();
+        for (boba::index_t row = 1; row <= host.rows(); ++row)
+        {
+          offsets(row) = row < 3_z ? 1 : 2;
+        }
+      }
+      else
+      {
+        host = host_matrix_t(6_z, 8_z, 3_z);
+      }
+    }
+    host.m_values.fill_with_zeros();
+    auto values = host.m_values.view();
+    values(0) = data_t{3};
+    if constexpr (requires { host.m_indices; })
+    {
+      auto indices = host.m_indices.view();
+      indices({0_z, 0_z}) = 2_z;
+      indices({0_z, 1_z}) = 1_z;
+      indices({1_z, 0_z}) = 0_z;
+      indices({1_z, 1_z}) = 0_z;
+    }
+    else
+    {
+      auto indices = host.m_column_indices.view();
+      if constexpr (requires { host.m_width; })
+      {
+        indices({0_z, 0_z}) = 7;
+        indices({2_z, 0_z}) = 1;
+      }
+      else
+      {
+        indices(0_z) = 7;
+        indices(1_z) = 1;
+      }
+    }
+    matrix_t<space, data_t> test(host);
+    run_sparse_tests(test, check, filename);
+
+    if constexpr (requires { host.m_rows_per_block; })
+    {
+      host = host_matrix_t(2_z, 3_z, 3_z, 2_z);
+    }
+    else
+    {
+      host = host_matrix_t(6_z, 8_z);
+    }
+    test = host;
+    run_sparse_tests(test, check, filename + "_empty");
+    test = matrix_t<space, data_t>{};
+    run_sparse_tests(test, check, filename + "_default");
   }
 
   template <typename test_object_t>
-  void run_tests(const test_object_t& test_object, auto error_measurement_function, bool& check, real_data_t sampling_tolerance)
+  void run_tests(const test_object_t& test_object, auto error_measurement_function, bool& check, real_data_t sampling_tolerance, std::string name = "")
   {
     ::boba::TicToc<tictoc_units> timer;
 
-    auto name = test_object.name();
+    if constexpr (requires { test_object.name(); })
+    {
+      if (name.empty())
+      {
+        name = test_object.name();
+      }
+    }
     checkpoint();
     {
       {
         boba_print("Testing writer...");
         timer.tic();
-        boba::write_to_file(test_object);
+        boba::write_to_file(test_object, name);
         timer.end_and_print("write_to_file");
       }
       if constexpr (boba::is_boba_MATLAB_enabled())
       {
         boba_print("Testing MATLAB mat file writer");
         timer.tic();
-        boba::write_to_mat_file(test_object);
+        boba::write_to_mat_file(test_object, name);
         timer.end_and_print("write_to_file matlab");
       }
       if constexpr (boba::is_boba_hdf5_enabled())
@@ -495,7 +752,7 @@ struct run
         std::cout << "Testing hdf5 writer" << std::endl;
         timer.tic();
         std::string filename = name + ".hdf5";
-        boba::write_to_hdf5_file(test_object, filename);
+        boba::write_to_hdf5_file(test_object, filename, name);
         boba::detail::HDF5File test_file(filename, "rw");
         test_file.write_int("test_int", 4);
         timer.end_and_print("write_to_file hdf5");
@@ -587,7 +844,7 @@ int main(int argc, char* argv[])
   args.add_optional_argument(which_test,
                              "-w",
                              "--which",
-                             "Pick which test.");
+                             "Pick which test (11 = sparse matrices, 12 = sparse tensor, 13 = sparse tensor-train matrix).");
 
   args.parse_check();
 
@@ -714,5 +971,6 @@ int main(int argc, char* argv[])
     }
   }
 
+  boba::finalize();
   return final_check(check);
 }

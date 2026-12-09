@@ -7,4 +7,5 @@
 #include "BOBA/sparse/CSRMatrix.hpp"
 #include "BOBA/sparse/ELLPACKMatrix.hpp"
 #include "BOBA/sparse/SparseMatrix_functions.hpp"
+#include "BOBA/sparse/SparseMatrix_io.hpp"
 #include "BOBA/sparse/sparse_common.hpp"

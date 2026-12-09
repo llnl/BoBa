@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #ifdef BOBA_HDF5
@@ -187,7 +188,6 @@ struct HDF5File
     boba_always_assert(data_ndims == 1, "data not 1d array");
     hsize_t data_dim = 0;
     H5Sget_simple_extent_dims(data_dspace, &data_dim, nullptr);
-    boba_always_assert(data_dim > 0, "data array empty");
     boba_always_assert(data_dim == static_cast<hsize_t>(input.size()), "data size does not match tensor sizes");
     if constexpr (std::is_same_v<data_t, float>)
     {
@@ -208,6 +208,11 @@ struct HDF5File
     {
       boba_always_assert(H5Tequal(data_dtype, H5T_NATIVE_ULONG), "data not type double");
       status = H5Dread(data_dataset, H5T_NATIVE_ULONG, H5S_ALL, H5S_ALL, H5P_DEFAULT, input.data());
+    }
+    else if constexpr (std::is_same_v<data_t, std::int64_t>)
+    {
+      boba_always_assert(H5Tequal(data_dtype, H5T_NATIVE_INT64), "data not type int64");
+      status = H5Dread(data_dataset, H5T_NATIVE_INT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, input.data());
     }
     else if constexpr (std::is_same_v<data_t, boba::complex<float>>)
     {
@@ -308,6 +313,11 @@ struct HDF5File
     {
       data_dataset = H5Dcreate(h5_file, (array_name + "data").c_str(), H5T_NATIVE_ULONG, data_dataspace, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
       status = H5Dwrite(data_dataset, H5T_NATIVE_ULONG, H5S_ALL, H5S_ALL, H5P_DEFAULT, input_hdf5_ordering.data());
+    }
+    else if constexpr (std::is_same_v<data_t, std::int64_t>)
+    {
+      data_dataset = H5Dcreate(h5_file, (array_name + "data").c_str(), H5T_NATIVE_INT64, data_dataspace, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+      status = H5Dwrite(data_dataset, H5T_NATIVE_INT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, input_hdf5_ordering.data());
     }
     else if constexpr (std::is_same_v<data_t, boba::complex<float>>)
     {

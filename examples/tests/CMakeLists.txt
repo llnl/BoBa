@@ -7,8 +7,8 @@ FILE(GLOB boba_tests test_*.cpp)
 if(NOT BOBA_ENABLE_EIGEN OR BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
   filter_regex(EXCLUDE "test_lobpcg" boba_tests ${boba_tests})
 endif()
-# Sparse-entry compression uses a host Eigen SVD in its initial implementation.
-if(NOT BOBA_ENABLE_EIGEN OR BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
+# Sparse compression uses host Eigen SVD, including in accelerator builds.
+if(NOT BOBA_ENABLE_EIGEN)
   filter_regex(EXCLUDE "test_sparse_tt" boba_tests ${boba_tests})
 endif()
 if(BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)

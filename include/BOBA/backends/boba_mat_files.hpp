@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <string>
 
 #ifdef BOBA_MATLAB
@@ -316,6 +318,10 @@ private:
     {
       boba_always_assert(mxIsUint64(matlab_array) and not(mxIsComplex(matlab_array)), "Mistmatch in mat file data and tensor data types");
     }
+    else if constexpr (std::is_same_v<data_t, std::int64_t>)
+    {
+      boba_always_assert(mxIsInt64(matlab_array) and not(mxIsComplex(matlab_array)), "Mismatch in mat file data and tensor data types");
+    }
     else if constexpr (std::is_same_v<data_t, boba::complex<float>>)
     {
       boba_always_assert(mxIsSingle(matlab_array) and mxIsComplex(matlab_array), "Mistmatch in mat file data and tensor data types");
@@ -329,11 +335,13 @@ private:
       boba_error("Unknown data type");
     }
 
-    boba_always_assert(not(mxIsEmpty(matlab_array)), "MATLAB array appears empty.");
-
     // number of dimensions
     auto matlab_array_ndim = static_cast<size_t>(mxGetNumberOfDimensions(matlab_array));
-    boba_always_assert_le(matlab_array_ndim, dimension, "Variable and tensor dimenstionality mismatch."); // MATLAB drops singleton dimensions at the end
+    const mwSize* matlab_array_size = mxGetDimensions(matlab_array);
+    for (size_t d = dimension; d < matlab_array_ndim; ++d)
+    {
+      boba_always_assert_equal(matlab_array_size[d], 1_z, "Variable and tensor dimensionality mismatch");
+    }
 
     // data pointer to matlab array
     data_t* matlab_array_data;
@@ -353,6 +361,10 @@ private:
     {
       matlab_array_data = reinterpret_cast<data_t*>(mxGetUint64s(matlab_array));
     }
+    else if constexpr (std::is_same_v<data_t, std::int64_t>)
+    {
+      matlab_array_data = reinterpret_cast<data_t*>(mxGetInt64s(matlab_array));
+    }
     else if constexpr (std::is_same_v<data_t, boba::complex<float>>)
     {
       matlab_array_data = reinterpret_cast<data_t*>(mxGetComplexSingles(matlab_array));
@@ -361,12 +373,11 @@ private:
     {
       matlab_array_data = reinterpret_cast<data_t*>(mxGetComplexDoubles(matlab_array));
     }
-    boba_always_assert(matlab_array_data != nullptr, "Failed to get pointer.");
+    boba_always_assert(mxIsEmpty(matlab_array) || matlab_array_data != nullptr, "Failed to get pointer.");
 
     // mode sizes
-    const mwSize* matlab_array_size = mxGetDimensions(matlab_array);
     auto boba_tensor_sizes = ::boba::filled_array<dimension>(1_z);
-    for (size_t d = 0; d < matlab_array_ndim; d++)
+    for (size_t d = 0; d < std::min(matlab_array_ndim, dimension); d++)
     {
       boba_tensor_sizes[d] = matlab_array_size[d];
     }
@@ -412,6 +423,10 @@ private:
     else if constexpr (std::is_same_v<data_t, size_t>)
     {
       matlab_array = mxCreateNumericArray(ndim, matlab_array_size, mxUINT64_CLASS, mxREAL);
+    }
+    else if constexpr (std::is_same_v<data_t, std::int64_t>)
+    {
+      matlab_array = mxCreateNumericArray(ndim, matlab_array_size, mxINT64_CLASS, mxREAL);
     }
     else if constexpr (std::is_same_v<data_t, boba::complex<float>>)
     {

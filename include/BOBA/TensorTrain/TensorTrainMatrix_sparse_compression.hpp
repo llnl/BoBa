@@ -2,8 +2,6 @@
 
 #pragma once
 
-#if !defined(BOBA_CUDA) && !defined(BOBA_HIP)
-
 #include "BOBA/boba.hpp"
 
 #include <cmath>
@@ -38,11 +36,13 @@ inline void validate_sparse_tt_modes_and_tolerances(
  * directly from its factors, without allocating padded dense cores or a full
  * dense matrix. Only exact zeros are omitted from the cores; approximation is
  * controlled by the SVD tolerances. Empty support returns a rank-one zero TTM.
- * Requires finite values. Compression is currently unavailable in GPU builds.
+ * Requires finite values. Compression runs in host_space in every build.
  */
-inline boba::SparseTensorTrainMatrix<2, boba::host_space, double>
+template <execution_space space>
+  requires(space == host_space)
+inline boba::SparseTensorTrainMatrix<2, space, double>
 compress_sparse_tensor_to_sparse_tt_2d(
-  const boba::SparseTensor<2, boba::host_space, double>& matrix,
+  const boba::SparseTensor<2, space, double>& matrix,
   boba::Array<size_t, 2> row_modes, boba::Array<size_t, 2> col_modes,
   double relative_tolerance = 1.0e-12, double absolute_tolerance = 0.0)
 {
@@ -91,13 +91,13 @@ compress_sparse_tensor_to_sparse_tt_2d(
     right_map[i] = active_right.size();
     active_right.push_back(i);
   }
-  boba::SparseTensorTrainMatrix<2, boba::host_space, double> result(row_modes, col_modes);
+  boba::SparseTensorTrainMatrix<2, space, double> result(row_modes, col_modes);
   if (unfolded.nnz() == 0)
   {
     return result;
   }
 
-  boba::Matrix<boba::host_space, double> reduced(
+  boba::Matrix<space, double> reduced(
     {active_left.size(), active_right.size()});
   reduced.fill_with_zeros();
   auto reduced_view = reduced.view();
@@ -106,17 +106,17 @@ compress_sparse_tensor_to_sparse_tt_2d(
     const auto [left, right] = unfolded_view.entry_multiindex(entry);
     reduced_view({left_map[left], right_map[right]}) = unfolded_values(entry);
   }
-  boba::SVD<boba::host_space, double> svd;
+  boba::SVD<space, double> svd;
   svd.tolerance_relative = relative_tolerance;
   svd.tolerance_absolute = absolute_tolerance;
   svd(reduced);
   const size_t rank = svd.significant_singular_values;
   const boba::Multiindexer<4> left_core({1, row_modes[0], col_modes[0], rank});
   const boba::Multiindexer<4> right_core({rank, row_modes[1], col_modes[1], 1});
-  boba::Vector<boba::host_space, index_t> left_keys({active_left.size() * rank});
-  boba::Vector<boba::host_space, double> left_values({left_keys.size()});
-  boba::Vector<boba::host_space, index_t> right_keys({active_right.size() * rank});
-  boba::Vector<boba::host_space, double> right_values({right_keys.size()});
+  boba::Vector<space, index_t> left_keys({active_left.size() * rank});
+  boba::Vector<space, double> left_values({left_keys.size()});
+  boba::Vector<space, index_t> right_keys({active_right.size() * rank});
+  boba::Vector<space, double> right_values({right_keys.size()});
   auto left_keys_view = left_keys.view();
   auto left_values_view = left_values.view();
   auto right_keys_view = right_keys.view();
@@ -156,9 +156,9 @@ compress_sparse_tensor_to_sparse_tt_2d(
   left_values.resize(left_entries);
   right_keys.resize(right_entries);
   right_values.resize(right_entries);
-  result.cores[0] = boba::SparseTensor<4, boba::host_space, double>(
+  result.cores[0] = boba::SparseTensor<4, space, double>(
     left_core.sizes(), std::move(left_keys), std::move(left_values));
-  result.cores[1] = boba::SparseTensor<4, boba::host_space, double>(
+  result.cores[1] = boba::SparseTensor<4, space, double>(
     right_core.sizes(), std::move(right_keys), std::move(right_values));
   return result;
 }
@@ -173,9 +173,11 @@ compress_sparse_tensor_to_sparse_tt_2d(
  * finite values. No full dense matrix or padded dense cores are allocated.
  * Empty support returns a rank-one zero TTM.
  */
-inline boba::SparseTensorTrainMatrix<2, boba::host_space, double>
+template <execution_space space>
+  requires(space == host_space)
+inline boba::SparseTensorTrainMatrix<2, space, double>
 compress_sparse_matrix_to_sparse_tt_2d(
-  const boba::CSRMatrix<boba::host_space, double>& matrix,
+  const boba::CSRMatrix<space, double>& matrix,
   boba::Array<size_t, 2> row_modes, boba::Array<size_t, 2> col_modes,
   double relative_tolerance = 1.0e-12, double absolute_tolerance = 0.0)
 {
@@ -192,10 +194,11 @@ compress_sparse_matrix_to_sparse_tt_2d(
  * Dimension is inferred from the mode arrays, defaulting to two
  * when their sizes are supplied as initializer lists.
  */
-template <size_t dimension = 2>
-inline boba::SparseTensorTrainMatrix<dimension, boba::host_space, double>
+template <size_t dimension = 2, execution_space space = host_space>
+  requires(space == host_space)
+inline boba::SparseTensorTrainMatrix<dimension, space, double>
 compress_sparse_matrix_to_sparse_tt(
-  const boba::CSRMatrix<boba::host_space, double>& matrix,
+  const boba::CSRMatrix<space, double>& matrix,
   boba::Array<size_t, dimension> row_modes, boba::Array<size_t, dimension> col_modes,
   double relative_tolerance = 1.0e-12, double absolute_tolerance = 0.0)
 {
@@ -217,10 +220,11 @@ compress_sparse_matrix_to_sparse_tt(
  * Requires valid BCOO storage and finite values.
  * Currently requires dimension == 2; support for higher dimensions is planned.
  */
-template <size_t dimension = 2>
-inline boba::SparseTensorTrainMatrix<dimension, boba::host_space, double>
+template <size_t dimension = 2, execution_space space = host_space>
+  requires(space == host_space)
+inline boba::SparseTensorTrainMatrix<dimension, space, double>
 compress_sparse_matrix_to_sparse_tt(
-  const boba::BCOOMatrix<boba::host_space, double>& matrix,
+  const boba::BCOOMatrix<space, double>& matrix,
   boba::Array<size_t, dimension> row_modes, boba::Array<size_t, dimension> col_modes,
   double relative_tolerance = 1.0e-12, double absolute_tolerance = 0.0)
 {
@@ -246,8 +250,8 @@ compress_sparse_matrix_to_sparse_tt(
     const boba::Multiindexer<2> block_rows({matrix.m_rows_per_block, matrix.m_block_grid_rows});
     const boba::Multiindexer<2> block_cols({matrix.m_cols_per_block, matrix.m_block_grid_cols});
     const boba::Multiindexer<2> matrix_sizes({matrix.rows(), matrix.cols()});
-    boba::Vector<boba::host_space, index_t> keys({matrix.nnz()});
-    boba::Vector<boba::host_space, double> values({matrix.nnz()});
+    boba::Vector<space, index_t> keys({matrix.nnz()});
+    boba::Vector<space, double> values({matrix.nnz()});
     auto keys_view = keys.view();
     auto values_view = values.view();
     size_t nonzero_entries = 0;
@@ -273,7 +277,7 @@ compress_sparse_matrix_to_sparse_tt(
     }
     keys.resize(nonzero_entries);
     values.resize(nonzero_entries);
-    const boba::SparseTensor<2, boba::host_space, double> sparse_matrix(
+    const boba::SparseTensor<2, space, double> sparse_matrix(
       matrix_sizes.sizes(), std::move(keys), std::move(values));
     return detail::compress_sparse_tensor_to_sparse_tt_2d(
       sparse_matrix, row_modes, col_modes, relative_tolerance, absolute_tolerance);
@@ -281,5 +285,3 @@ compress_sparse_matrix_to_sparse_tt(
 }
 
 } // namespace boba
-
-#endif // !defined(BOBA_CUDA) && !defined(BOBA_HIP)

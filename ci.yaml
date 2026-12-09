@@ -608,6 +608,75 @@
       skip: []
 
   test_io:
+    # Sparse matrix
+    test_sparse_matrix_io_float:
+      inputs: "--dimension 3 --which 11 --datatype 1"
+      skip: [hip]
+    test_sparse_matrix_io_complex_float:
+      inputs: "--dimension 3 --which 11 --datatype 2"
+      skip: [cuda, hip]
+    test_sparse_matrix_io_double:
+      inputs: "--dimension 3 --which 11 --datatype 3"
+      skip: [hip]
+    test_sparse_matrix_io_complex_double:
+      inputs: "--dimension 3 --which 11 --datatype 4"
+      skip: [cuda, hip]
+    test_sparse_matrix_io_sizet:
+      inputs: "--dimension 3 --which 11 --datatype 5"
+      skip: [hip]
+    test_sparse_matrix_io_int:
+      inputs: "--dimension 3 --which 11 --datatype 6"
+      skip: [hip]
+    # Sparse tensor
+    test_sparse_tensor_io_float:
+      inputs: "--dimension 3 --which 12 --datatype 1"
+      skip: [hip]
+    test_sparse_tensor_io_complex_float:
+      inputs: "--dimension 3 --which 12 --datatype 2"
+      skip: [cuda, hip]
+    test_sparse_tensor_io_double:
+      inputs: "--dimension 3 --which 12 --datatype 3"
+      skip: [hip]
+    test_sparse_tensor_io_complex_double:
+      inputs: "--dimension 3 --which 12 --datatype 4"
+      skip: [cuda, hip]
+    test_sparse_tensor_io_sizet:
+      inputs: "--dimension 3 --which 12 --datatype 5"
+      skip: [hip]
+    test_sparse_tensor_io_int:
+      inputs: "--dimension 3 --which 12 --datatype 6"
+      skip: [hip]
+    test_sparse_tensor_io_4d:
+      inputs: "--dimension 4 --which 12 --datatype 3"
+      skip: [cuda, hip, debug, ubsan, asan]
+    test_sparse_tensor_io_5d:
+      inputs: "--dimension 5 --which 12 --datatype 3"
+      skip: [cuda, hip, debug, ubsan, asan]
+    # Sparse ttm
+    test_sparse_ttm_io_float:
+      inputs: "--dimension 3 --which 13 --datatype 1"
+      skip: [hip]
+    test_sparse_ttm_io_complex_float:
+      inputs: "--dimension 3 --which 13 --datatype 2"
+      skip: [cuda, hip]
+    test_sparse_ttm_io_double:
+      inputs: "--dimension 3 --which 13 --datatype 3"
+      skip: [hip]
+    test_sparse_ttm_io_complex_double:
+      inputs: "--dimension 3 --which 13 --datatype 4"
+      skip: [cuda, hip]
+    test_sparse_ttm_io_sizet:
+      inputs: "--dimension 3 --which 13 --datatype 5"
+      skip: [hip]
+    test_sparse_ttm_io_int:
+      inputs: "--dimension 3 --which 13 --datatype 6"
+      skip: [hip]
+    test_sparse_ttm_io_4d:
+      inputs: "--dimension 4 --which 13 --datatype 3"
+      skip: [cuda, hip, debug, ubsan, asan]
+    test_sparse_ttm_io_5d:
+      inputs: "--dimension 5 --which 13 --datatype 3"
+      skip: [cuda, hip, debug, ubsan, asan]
     # Tensors
     test_tensor_io_3d_float:
       inputs: "--dimension 3 --which 1 --datatype 1"
@@ -1821,7 +1890,7 @@
 
   test_sparse_tt:
     sparse_entry_compression:
-      skip: [cuda, hip]
+      skip: []
 
   test_block_operator:
     test_block_operator:

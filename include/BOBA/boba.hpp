@@ -50,6 +50,7 @@
 #include "BOBA/tensors/Tensor_io.hpp"
 #include "BOBA/tensors/Vector.hpp"
 #include "BOBA/tensors/SparseTensor.hpp"
+#include "BOBA/tensors/SparseTensor_io.hpp"
 #include "BOBA/abstractions/argparser.hpp"
 #include "BOBA/tensors/Matrix.hpp"
 #include "BOBA/sparse/COOMatrix.hpp"
@@ -57,6 +58,7 @@
 #include "BOBA/sparse/ELLPACKMatrix.hpp"
 #include "BOBA/sparse/BCOOMatrix.hpp"
 #include "BOBA/sparse/SparseMatrix_functions.hpp"
+#include "BOBA/sparse/SparseMatrix_io.hpp"
 #include "BOBA/tensors/PermutationMatrix.hpp"
 
 // Linear algebra
@@ -81,6 +83,7 @@
 #include "BOBA/tensors/Tensor_functions.hpp"
 #include "BOBA/tensors/SparseTensor_functions.hpp"
 #include "BOBA/tensors/BCOOTensor.hpp"
+#include "BOBA/tensors/BCOOTensor_io.hpp"
 #include "BOBA/tensors/BCOOTensor_functions.hpp"
 
 // Fast Fourier Transform
@@ -106,6 +109,7 @@
 #include "BOBA/TensorTrain/DynamicTensorTrainView.hpp"
 #include "BOBA/TensorTrain/TensorTrainMatrix.hpp"
 #include "BOBA/TensorTrain/SparseTensorTrainMatrix.hpp"
+#include "BOBA/TensorTrain/SparseTensorTrainMatrix_io.hpp"
 #include "BOBA/TensorTrain/TensorTrainSplitMatrix.hpp"
 #include "BOBA/TensorTrain/TensorTrain_functions.hpp"
 #include "BOBA/TensorTrain/TensorTrainMatrix_functions.hpp"
