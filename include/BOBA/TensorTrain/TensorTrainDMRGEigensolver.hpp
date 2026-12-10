@@ -51,8 +51,8 @@ namespace boba
  * inverse-preconditioner callbacks; see LOBPCG.hpp for its residual criterion.
  * Local solves also stay dense when their dimension is less than 5*b, even with
  * max_direct_solve_size=0. All these eigensolvers currently require CPU/Eigen.
- * Dense TT operator cores must represent a Hermitian operator; Hermiticity is a
- * caller precondition. TensorTrainEigenResult contains separate unit-norm TT
+ * Dense, COO, and BCOO TT cores must represent a Hermitian operator; Hermiticity
+ * is a caller precondition. TensorTrainEigenResult contains separate unit-norm TT
  * eigenvectors, ascending eigenvalues, residuals, and convergence diagnostics.
  * `result.converged` requires every final ||A*x-lambda*x|| / max(1, |lambda|) to
  * meet convergence_tolerance after truncation and a final block Rayleigh-Ritz
@@ -60,10 +60,12 @@ namespace boba
  * This residual test certifies approximate eigenpairs. It does not prove that a
  * restricted or stagnant TT search space has found the globally lowest states.
  * The example therefore also compares the returned eigenvalues with a reference.
+ * Sparse operator cores remain sparse in sweep contractions and residual checks.
+ * Dense local solves construct a dense one- or two-site operator core per update;
+ * larger cores use bounded column batches to assemble the projected matrix.
  *
  * @par Usage
- * With BoBa initialized and a Hermitian
- * `TensorTrainMatrix<dimension, host_space, double>` named a:
+ * With BoBa initialized and a Hermitian dense or sparse TT matrix named a:
  * @code{.cpp}
  * std::mt19937 generator(7891);
  * boba::TensorTrainDMRGEigensolver<double> solver;
@@ -75,6 +77,7 @@ namespace boba
  * The example checks a small finite-difference Hamiltonian against a dense
  * reference. --complex, --degenerate, and --residual_truncation exercise
  * additional cases; --iterative selects LOBPCG where the local dimension permits.
+ * --operator_format coo or bcoo exercises the same solver with sparse cores.
  */
 template <typename data_t>
 struct TensorTrainDMRGEigensolver
@@ -96,6 +99,9 @@ struct TensorTrainDMRGEigensolver
   size_t kickrank = 0;
   /// Use a dense solve below this local dimension, or whenever dimension < 5*b.
   size_t max_direct_solve_size = 50;
+  /// Maximum scalar entries in a temporary dense operator core; zero uses column batches.
+  /// This excludes projected matrices and contraction workspace.
+  size_t max_dense_operator_core_size = size_t(8) * 1024 * 1024;
   /// Iteration limit for each local LOBPCG solve.
   size_t local_max_iterations = 100;
   /// Required final scaled residual for every returned state.
@@ -120,22 +126,17 @@ struct TensorTrainDMRGEigensolver
     const TensorTrainMatrix<dimension, host_space, data_t>& a,
     random_generator_t& generator) const
   {
-    validate(a);
+    return solve_random<dimension>(a, generator);
+  }
 
-    // Initialization: build one scalar TT; the other states are introduced at its center.
-    // Starting with at least rank two avoids an unnecessarily restrictive rank-one
-    // scalar search. Starting at rank b also gives a block room in its first frame,
-    // subject to the mode dimensions and the user-imposed rank cap.
-    TensorTrain<dimension, host_space, data_t> initial(a.core_rows());
-    const size_t rank = std::min(max_allowed_ranks, std::max(number_eigenpairs, size_t(2)));
-    for (size_t i = 0; i < dimension; ++i)
-    {
-      const size_t left = i == 0 ? 1 : rank;
-      const size_t right = i + 1 == dimension ? 1 : rank;
-      const auto values = detail::random_normal_matrix<data_t>(left * a.core_rows(i), right, generator);
-      initial.cores[i] = reshape_from_matrix<3>(values, {left, a.core_rows(i), right});
-    }
-    return solve(a, initial, generator);
+  /** @brief Solve from a random TT with native COO or BCOO operator cores. */
+  template <size_t dimension, typename random_generator_t, typename sparse_core_t>
+    requires(std::uniform_random_bit_generator<random_generator_t>)
+  TensorTrainEigenResult<dimension, data_t> solve(
+    const SparseTensorTrainMatrix<dimension, host_space, data_t, sparse_core_t>& a,
+    random_generator_t& generator) const
+  {
+    return solve_random<dimension>(a, generator);
   }
 
   /**
@@ -143,22 +144,24 @@ struct TensorTrainDMRGEigensolver
    * A sweep is a forward traversal, followed by a backward traversal if needed.
    * Convergence uses global residuals after truncation and final block Rayleigh-Ritz.
    * The initial TT's first local space must accommodate number_eigenpairs states.
-   * @param a Hermitian operator with square physical modes and unit boundary ranks.
+   * @param a Dense, COO, or BCOO Hermitian operator with square modes and unit boundary ranks.
    * @param initial Scalar TT used to seed the first state and all shared TT bases.
    *        It is copied; additional states use random coefficients in its initial frame.
    * @param[in,out] generator Random source for additional states and rank enrichment.
    * @return Eigenpairs at the last forward pass, including when tolerances are unmet.
    */
-  template <size_t dimension, typename random_generator_t>
-    requires(std::uniform_random_bit_generator<random_generator_t>)
+  template <size_t dimension, typename random_generator_t, typename operator_t>
+    requires(std::uniform_random_bit_generator<random_generator_t> &&
+             (std::same_as<operator_t, TensorTrainMatrix<dimension, host_space, data_t>> ||
+              is_sparse_tensor_train_matrix<operator_t, dimension, host_space, data_t>::value))
   TensorTrainEigenResult<dimension, data_t> solve(
-    const TensorTrainMatrix<dimension, host_space, data_t>& a,
+    const operator_t& a,
     const TensorTrain<dimension, host_space, data_t>& initial,
     random_generator_t& generator) const
   {
     // 1. Validate the shared TT chain before constructing local projection spaces.
     BOBA_CALI_BEGIN("dmrg_eigen_solve");
-    validate(a);
+    validate<dimension>(a);
     if (initial.sizes() != a.core_cols() || initial.ranks(0) != 1 || initial.ranks(dimension) != 1)
     {
       throw std::invalid_argument("DMRG eigen initial TT has incompatible dimensions or boundary ranks");
@@ -265,13 +268,30 @@ struct TensorTrainDMRGEigensolver
   }
 
 private:
+  template <size_t dimension, typename operator_t, typename random_generator_t>
+  TensorTrainEigenResult<dimension, data_t> solve_random(
+    const operator_t& a, random_generator_t& generator) const
+  {
+    validate<dimension>(a);
+    TensorTrain<dimension, host_space, data_t> initial(a.core_rows());
+    const size_t rank = std::min(max_allowed_ranks, std::max(number_eigenpairs, size_t(2)));
+    for (size_t i = 0; i < dimension; ++i)
+    {
+      const size_t left = i == 0 ? 1 : rank;
+      const size_t right = i + 1 == dimension ? 1 : rank;
+      const auto values = detail::random_normal_matrix<data_t>(left * a.core_rows(i), right, generator);
+      initial.cores[i] = reshape_from_matrix<3>(values, {left, a.core_rows(i), right});
+    }
+    return solve(a, initial, generator);
+  }
+
   /**
    * @brief Check dimensions and TT connectivity without assembling the full operator.
    * Square physical modes and matching bond extents permit the local contractions;
    * they do not establish Hermiticity, which remains a caller precondition.
    */
-  template <size_t dimension>
-  void validate(const TensorTrainMatrix<dimension, host_space, data_t>& a) const
+  template <size_t dimension, typename operator_t>
+  void validate(const operator_t& a) const
   {
     static_assert(dimension > 0);
     if (number_eigenpairs == 0 || (sites_per_step != 1 && sites_per_step != 2) ||
@@ -308,6 +328,84 @@ private:
   }
 
   /**
+   * @brief Contract one physical mode and its adjacent operator bond.
+   * BCOO applies each stored rank block to all remaining dense indices as a batch.
+   * These are algebraic contractions: a left contraction transposes the block
+   * without conjugating it; environment conjugation belongs to the bra TT core.
+   */
+  template <size_t tensor_dimension, typename operator_core_type>
+  static Tensor<tensor_dimension, host_space, data_t> contract_operator_core(
+    const Array<char, 4>& operator_labels, const operator_core_type& a,
+    const Array<char, tensor_dimension>& input_labels,
+    const Tensor<tensor_dimension, host_space, data_t>& input,
+    const Array<char, tensor_dimension>& output_labels)
+  {
+    BOBA_CALI_BEGIN("dmrg_operator_core");
+    if constexpr (!IsBCOOTensorType<operator_core_type>)
+    {
+      auto output = tensor_contraction<2>(operator_labels, a, input_labels, input, output_labels);
+      BOBA_CALI_END("dmrg_operator_core");
+      return output;
+    }
+    else
+    {
+      const auto common = get_common_labels<2>(operator_labels, input_labels);
+      const bool from_right = common[0] == operator_labels[2] || common[0] == operator_labels[3];
+      const size_t input_rank = from_right ? 3 : 0, input_mode = from_right ? 2 : 1;
+      const size_t output_rank = from_right ? 0 : 3, output_mode = from_right ? 1 : 2;
+      const Array<char, 2> contracted_labels{operator_labels[input_rank], operator_labels[input_mode]};
+      const auto contracted = get_label_indices(input_labels, contracted_labels);
+      boba_always_assert(input.sizes(contracted[0]) == a.sizes(input_rank) &&
+                         input.sizes(contracted[1]) == a.sizes(input_mode),
+                         "DMRG BCOO contraction extents do not match");
+      std::vector<size_t> free(tensor_dimension - 2);
+      Array<char, tensor_dimension> labels;
+      Array<size_t, tensor_dimension> sizes;
+      labels[0] = operator_labels[output_rank];
+      labels[1] = operator_labels[output_mode];
+      sizes[0] = a.sizes(output_rank);
+      sizes[1] = a.sizes(output_mode);
+      size_t next_free = 0;
+      for (size_t d = 0; d < tensor_dimension; ++d)
+      {
+        if (d != contracted[0] && d != contracted[1])
+        {
+          free[next_free] = d;
+          sizes[next_free + 2] = input.sizes(d);
+          labels[next_free + 2] = input_labels[d];
+          ++next_free;
+        }
+      }
+      BOBA_CALI_SWITCH("dmrg_operator_core", "dmrg_bcoo_pack");
+      const auto batch = unfold(input, {contracted[0], contracted[1]}, free);
+      matrix_t output({sizes[0] * sizes[1], batch.cols()});
+      output.fill_with_zeros();
+      const auto indices = a.m_indices.const_view();
+      BOBA_CALI_SWITCH("dmrg_bcoo_pack", "dmrg_bcoo_block_products");
+      for (index_t block = 0; block < a.nonzero_blocks(); ++block)
+      {
+        const auto row = indices({block, 0}), col = indices({block, 1});
+        const typename matrix_t::const_view_type values(
+          a.m_values.const_data() + block * a.sizes(0) * a.sizes(3), {a.sizes(0), a.sizes(3)});
+        const auto source_mode = from_right ? col : row;
+        const auto target_mode = from_right ? row : col;
+        const typename matrix_t::const_view_type source(
+          batch.const_data() + a.sizes(input_rank) * source_mode,
+          {a.sizes(input_rank), batch.cols()}, {1, batch.rows()});
+        const typename matrix_t::view_type target(
+          output.data() + sizes[0] * target_mode,
+          {sizes[0], batch.cols()}, {1, output.rows()});
+        ::boba::detail::eigen_gemm_accumulate(values, source, target, !from_right);
+      }
+      BOBA_CALI_SWITCH("dmrg_bcoo_block_products", "dmrg_bcoo_output");
+      auto tensor = reshape_from_matrix<tensor_dimension>(output, sizes);
+      permute(labels, tensor, output_labels);
+      BOBA_CALI_END("dmrg_bcoo_output");
+      return tensor;
+    }
+  }
+
+  /**
    * @brief Extend the contraction of X^H*A*X across one ordinary shared core.
    * Left environments store (bra rank, ket rank, operator rank); right environments
    * store (ket rank, operator rank, bra rank), matching apply_local's contractions.
@@ -316,7 +414,8 @@ private:
    * a/b are operator bonds, and m/n are input/output physical modes. Only the
    * bra core is conjugated; conjugating both cores would give the wrong complex form.
    */
-  static core_t environment(const core_t& previous, const core_t& x, const operator_core_t& a, bool forward)
+  template <typename operator_core_type>
+  static core_t environment(const core_t& previous, const core_t& x, const operator_core_type& a, bool forward)
   {
     BOBA_CALI_MARK;
     const auto conjugate = get_conj(x);
@@ -325,13 +424,13 @@ private:
       // Close the old left bonds and this physical site, leaving (Y,X,b) as the
       // new open boundary. Thus each visited prefix is contracted only once per pass.
       auto first = tensor_contraction<1>({'y', 'n', 'Y'}, conjugate, {'y', 'x', 'a'}, previous, {'n', 'Y', 'x', 'a'});
-      auto second = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'n', 'Y', 'x', 'a'}, first, {'m', 'b', 'Y', 'x'});
+      auto second = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'n', 'Y', 'x', 'a'}, first, {'m', 'b', 'Y', 'x'});
       return tensor_contraction<2>({'m', 'b', 'Y', 'x'}, second, {'x', 'm', 'X'}, x, {'Y', 'X', 'b'});
     }
 
     // From the right, close outgoing bonds instead and leave (x,a,y) open.
     auto first = tensor_contraction<1>({'x', 'm', 'X'}, x, {'X', 'b', 'Y'}, previous, {'x', 'm', 'b', 'Y'});
-    auto second = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'x', 'm', 'b', 'Y'}, first, {'a', 'n', 'x', 'Y'});
+    auto second = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'x', 'm', 'b', 'Y'}, first, {'a', 'n', 'x', 'Y'});
     return tensor_contraction<2>({'a', 'n', 'x', 'Y'}, second, {'y', 'n', 'Y'}, conjugate, {'x', 'a', 'y'});
   }
 
@@ -344,7 +443,8 @@ private:
    * exceed number_eigenpairs when LOBPCG applies H to an enlarged search basis.
    * Both branches restore exactly that matrix layout for the callback's caller.
    */
-  static matrix_t apply_local(const core_t& left, const operator_core_t& a, const operator_core_t* next, const core_t& right, const matrix_t& input)
+  template <typename operator_core_type>
+  static matrix_t apply_local(const core_t& left, const operator_core_type& a, const operator_core_type* next, const core_t& right, const matrix_t& input)
   {
     BOBA_CALI_MARK;
     const size_t l = left.sizes(1), r = right.sizes(0), b = input.cols();
@@ -353,7 +453,7 @@ private:
       // One site: attach the right environment, apply the core, then close the left.
       auto tensor = reshape_from_matrix<4>(input, {l, a.sizes(2), r, b});
       auto first = tensor_contraction<1>({'x', 'm', 'X', 's'}, tensor, {'X', 'c', 'Y'}, right, {'x', 'm', 's', 'c', 'Y'});
-      auto second = tensor_contraction<2>({'a', 'n', 'm', 'c'}, a, {'x', 'm', 's', 'c', 'Y'}, first, {'a', 'n', 'x', 's', 'Y'});
+      auto second = contract_operator_core({'a', 'n', 'm', 'c'}, a, {'x', 'm', 's', 'c', 'Y'}, first, {'a', 'n', 'x', 's', 'Y'});
       auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'x', 's', 'Y'}, second, {'y', 'n', 'Y', 's'});
       return reshape_to_matrix(output, {input.rows(), b});
     }
@@ -362,29 +462,139 @@ private:
     // avoiding a dense matrix on the product of their physical dimensions.
     auto tensor = reshape_from_matrix<5>(input, {l, a.sizes(2), next->sizes(2), r, b});
     auto first = tensor_contraction<1>({'x', 'm', 'k', 'X', 's'}, tensor, {'X', 'c', 'Y'}, right, {'x', 'm', 'k', 's', 'c', 'Y'});
-    auto second = tensor_contraction<2>({'b', 'j', 'k', 'c'}, *next, {'x', 'm', 'k', 's', 'c', 'Y'}, first, {'b', 'j', 'x', 'm', 's', 'Y'});
-    auto third = tensor_contraction<2>({'a', 'n', 'm', 'b'}, a, {'b', 'j', 'x', 'm', 's', 'Y'}, second, {'a', 'n', 'j', 'x', 's', 'Y'});
+    auto second = contract_operator_core({'b', 'j', 'k', 'c'}, *next, {'x', 'm', 'k', 's', 'c', 'Y'}, first, {'b', 'j', 'x', 'm', 's', 'Y'});
+    auto third = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'b', 'j', 'x', 'm', 's', 'Y'}, second, {'a', 'n', 'j', 'x', 's', 'Y'});
     auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'j', 'x', 's', 'Y'}, third, {'y', 'n', 'j', 'Y', 's'});
     return reshape_to_matrix(output, {input.rows(), b});
   }
 
   /**
-   * @brief Assemble the same projected operator as apply_local for small dense solves.
-   * Only the active one- or two-site problem is made dense. For two sites, group
-   * both output modes before both input modes so bfun3_matrix sees a single matrix
-   * mode with the same flattening order as the matrix-free action.
+   * @brief Merge sparse cores directly into dense storage, without entry filtering.
+   * Output/input modes are paired with the first site's mode varying fastest.
+   * COO entries join on the shared operator bond; BCOO multiplies stored rank blocks.
    */
-  static matrix_t local_matrix(const core_t& left, const operator_core_t& a, const operator_core_t* next, const core_t& right)
+  template <typename operator_core_type>
+  static operator_core_t merge_sparse_operator_cores(const operator_core_type& a, const operator_core_type& next)
   {
     BOBA_CALI_MARK;
-    if (next == nullptr)
+    const size_t rows = a.sizes(1) * next.sizes(1), cols = a.sizes(2) * next.sizes(2);
+    operator_core_t merged({a.sizes(0), rows, cols, next.sizes(3)});
+    merged.fill_with_zeros();
+    if constexpr (IsBCOOTensorType<operator_core_type>)
     {
-      return bfun3_matrix(left, a, right);
+      const auto left_indices = a.m_indices.const_view();
+      const auto right_indices = next.m_indices.const_view();
+      for (index_t first = 0; first < a.nonzero_blocks(); ++first)
+      {
+        const typename matrix_t::const_view_type left_block(
+          a.m_values.const_data() + first * a.sizes(0) * a.sizes(3), {a.sizes(0), a.sizes(3)});
+        for (index_t second = 0; second < next.nonzero_blocks(); ++second)
+        {
+          const auto row = left_indices({first, 0}) + a.sizes(1) * right_indices({second, 0});
+          const auto col = left_indices({first, 1}) + a.sizes(2) * right_indices({second, 1});
+          const typename matrix_t::const_view_type right_block(
+            next.m_values.const_data() + second * next.sizes(0) * next.sizes(3), {next.sizes(0), next.sizes(3)});
+          const typename matrix_t::view_type output(
+            merged.data() + a.sizes(0) * (row + rows * col), {a.sizes(0), next.sizes(3)},
+            {1, a.sizes(0) * rows * cols});
+          ::boba::detail::eigen_gemm_accumulate(left_block, right_block, output);
+        }
+      }
     }
-    auto merged = tensor_contraction<1>({'a', 'i', 'j', 'b'}, a, {'b', 'k', 'l', 'c'}, *next, {'a', 'i', 'k', 'j', 'l', 'c'});
-    auto core = reshape<4>(merged,
-                           {a.sizes(0), a.sizes(1) * next->sizes(1), a.sizes(2) * next->sizes(2), next->sizes(3)});
-    return bfun3_matrix(left, core, right);
+    else
+    {
+      const auto first_view = a.const_view(), second_view = next.const_view();
+      const auto first_values = a.values().const_view(), second_values = next.values().const_view();
+      std::vector<index_t> offsets(a.sizes(3) + 1, 0);
+      for (index_t entry = 0; entry < next.nnz(); ++entry)
+      {
+        const auto coordinates = second_view.entry_multiindex(entry);
+        ++offsets[coordinates[0] + 1];
+      }
+      for (size_t bond = 0; bond < a.sizes(3); ++bond)
+      {
+        offsets[bond + 1] += offsets[bond];
+      }
+      auto cursor = offsets;
+      std::vector<index_t> order(next.nnz());
+      for (index_t entry = 0; entry < next.nnz(); ++entry)
+      {
+        const auto coordinates = second_view.entry_multiindex(entry);
+        order[cursor[coordinates[0]]++] = entry;
+      }
+      auto output = merged.view();
+      for (index_t entry = 0; entry < a.nnz(); ++entry)
+      {
+        const auto first = first_view.entry_multiindex(entry);
+        for (index_t position = offsets[first[3]]; position < offsets[first[3] + 1]; ++position)
+        {
+          const auto other = order[position];
+          const auto second = second_view.entry_multiindex(other);
+          output({first[0], first[1] + a.sizes(1) * second[1], first[2] + a.sizes(2) * second[2], second[3]}) +=
+            first_values(entry) * second_values(other);
+        }
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * @brief Assemble through a temporary dense operator core when its size permits.
+   * Larger sparse cores use column batches without constructing the dense core.
+   */
+  template <typename operator_core_type>
+  matrix_t local_matrix(const core_t& left, const operator_core_type& a, const operator_core_type* next, const core_t& right) const
+  {
+    BOBA_CALI_MARK;
+    if constexpr (IsSparseCoreType<operator_core_type>)
+    {
+      size_t capacity = max_dense_operator_core_size;
+      const std::array<size_t, 6> extents{a.sizes(0), a.sizes(1), a.sizes(2),
+        next == nullptr ? 1 : next->sizes(1), next == nullptr ? 1 : next->sizes(2),
+        next == nullptr ? a.sizes(3) : next->sizes(3)};
+      bool fits = true;
+      for (const size_t extent : extents)
+      {
+        if (extent > capacity)
+        {
+          fits = false;
+          break;
+        }
+        capacity /= extent;
+      }
+      if (fits)
+      {
+        const auto core = next == nullptr ? to_dense(a) : merge_sparse_operator_cores(a, *next);
+        return bfun3_matrix(left, core, right);
+      }
+      const size_t size = left.sizes(1) * a.sizes(2) * right.sizes(0) *
+                          (next == nullptr ? 1 : next->sizes(2));
+      matrix_t matrix({size, size});
+      for (size_t first = 0; first < size; first += 16)
+      {
+        const size_t last = std::min(size, first + 16);
+        matrix_t basis({size, last - first});
+        basis.fill_with_zeros();
+        auto view = basis.view();
+        for (size_t column = first; column < last; ++column)
+        {
+          view({column, column - first}) = data_t(1);
+        }
+        matrix.replace_submatrix({0, size}, {first, last}, apply_local(left, a, next, right, basis));
+      }
+      return matrix;
+    }
+    else
+    {
+      if (next == nullptr)
+      {
+        return bfun3_matrix(left, a, right);
+      }
+      auto merged = tensor_contraction<1>({'a', 'i', 'j', 'b'}, a, {'b', 'k', 'l', 'c'}, *next, {'a', 'i', 'k', 'j', 'l', 'c'});
+      auto core = reshape<4>(merged,
+                             {a.sizes(0), a.sizes(1) * next->sizes(1), a.sizes(2) * next->sizes(2), next->sizes(3)});
+      return bfun3_matrix(left, core, right);
+    }
   }
 
   /**
@@ -398,8 +608,8 @@ private:
    * environments read by the local solve. Each exit rebuilds the environment on
    * the completed side; caches spanning the new center must not be consumed.
    */
-  template <size_t dimension, typename random_generator_t>
-  void update(const TensorTrainMatrix<dimension, host_space, data_t>& a,
+  template <size_t dimension, typename operator_t, typename random_generator_t>
+  void update(const operator_t& a,
               TensorTrain<dimension, host_space, data_t>& x,
               std::array<core_t, dimension + 1>& left,
               std::array<core_t, dimension + 1>& right,
@@ -444,7 +654,7 @@ private:
     // fallback also handles blocks too large relative to the local search space.
     // LOBPCG's trial space can contain about 3*b vectors. The 5*b threshold is a
     // practical small-problem fallback, shared with LOBPCG, rather than a TT rank rule.
-    const operator_core_t* next = width == 2 ? &a.cores[last] : nullptr;
+    const auto* next = width == 2 ? &a.cores[last] : nullptr;
     result.max_local_size = std::max(result.max_local_size, center.rows());
     auto apply = [&](const matrix_t& input)
     {
@@ -454,14 +664,15 @@ private:
     Vector<host_space, real_t> values;
     if (center.rows() < max_direct_solve_size || center.rows() / number_eigenpairs < 5)
     {
-      BOBA_CALI_SWITCH("dmrg_merge", "dmrg_dense_solve");
+      BOBA_CALI_SWITCH("dmrg_merge", "dmrg_dense_assembly");
       const auto matrix = local_matrix(left[i], a.cores[i], next, right[last + 1]);
+      BOBA_CALI_SWITCH("dmrg_dense_assembly", "dmrg_dense_eigendecomposition");
       HermitianEigen<host_space, data_t> eig;
       eig(matrix);
       center = eig.eigenvectors.get_submatrix({0, center.rows()}, {0, number_eigenpairs});
       values = eig.eigenvalues.get_subvector({0, number_eigenpairs});
       ++result.dense_local_solves;
-      BOBA_CALI_SWITCH("dmrg_dense_solve", "dmrg_local_solve");
+      BOBA_CALI_SWITCH("dmrg_dense_eigendecomposition", "dmrg_local_solve");
     }
     else
     {
@@ -679,8 +890,8 @@ private:
    * The left basis is orthonormal, so orthonormalizing center orthonormalizes the
    * full states. This also detects loss of block independence caused by truncation.
    */
-  template <size_t dimension>
-  void certify(const TensorTrainMatrix<dimension, host_space, data_t>& a,
+  template <size_t dimension, typename operator_t>
+  void certify(const operator_t& a,
                const TensorTrain<dimension, host_space, data_t>& x,
                const core_t& left,
                matrix_t& center,
@@ -697,7 +908,8 @@ private:
     }
     core_t right({1, 1, 1});
     right.fill_with(data_t(1));
-    const auto image = apply_local(left, a.cores[dimension - 1], nullptr, right, basis);
+    using operator_core_type = std::remove_cvref_t<decltype(a.cores[dimension - 1])>;
+    const auto image = apply_local(left, a.cores[dimension - 1], static_cast<const operator_core_type*>(nullptr), right, basis);
     HermitianEigen<host_space, data_t> eig;
     eig(basis.conjugate_transpose() * image);
 

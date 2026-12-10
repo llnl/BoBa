@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "../tests/common.hpp"
-#include <chrono>
+
+/** @brief Select operator storage while keeping reference checks independent. */
+template <size_t dimension, typename data_t, typename operation_t>
+auto with_operator_format(const boba::TensorTrainMatrix<dimension, boba::host_space, data_t>& a,
+                          const std::string& format, operation_t operation)
+{
+  if (format == "dense")
+  {
+    return operation(a);
+  }
+  if (format == "coo")
+  {
+    return operation(boba::from_dense(a));
+  }
+  if (format == "bcoo")
+  {
+    return operation(boba::from_dense_bcoo(a));
+  }
+  throw std::invalid_argument("Operator format must be dense, coo, or bcoo");
+}
 
 double mode_weight(size_t mode, bool degenerate, bool clustered)
 {
@@ -101,7 +120,7 @@ boba::TensorTrainMatrix<dimension, boba::host_space, data_t> make_hamiltonian(
  */
 template <size_t dimension, typename data_t>
 bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool degenerate, bool residual_truncation, size_t kickrank, bool capped, bool verbose,
-                 size_t points, double coupling, bool clustered, bool tt_reference, size_t local_iterations, size_t direct_size)
+                 size_t points, double coupling, bool clustered, bool tt_reference, size_t local_iterations, size_t direct_size, const std::string& format, size_t dense_core_size)
 {
   using matrix_t = boba::Matrix<boba::host_space, data_t>;
   bool check = true;
@@ -118,6 +137,7 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
   boba::TensorTrainDMRGEigensolver<data_t> solver;
   solver.number_eigenpairs = states;
   solver.sites_per_step = sites;
+  solver.max_dense_operator_core_size = dense_core_size;
 
   // A zero dense-size threshold requests LOBPCG, but local dimensions below 5*states
   // still use the solver's mandatory dense fallback. The default large threshold
@@ -134,13 +154,10 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
   solver.truncation_tolerance = 1.0e-11;
   solver.residual_truncation = residual_truncation;
   solver.verbose = verbose;
-  const auto started = std::chrono::steady_clock::now();
-  const auto result = solver.solve(a, generator);
-  const double solve_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-  std::cout << "solve_seconds " << solve_seconds << ", sweeps " << result.sweeps
-            << ", max_local_size " << result.max_local_size
-            << ", local_iterations " << result.local_iterations
-            << ", local_operator_applications " << result.local_operator_applications << '\n';
+  const auto result = with_operator_format(a, format, [&](const auto& op)
+  {
+    return solver.solve(op, generator);
+  });
 
   // Analytic eigenvalues and fresh TT residuals avoid a dense global reference.
   if (tt_reference)
@@ -297,15 +314,16 @@ bool run_example(size_t states, size_t sites, bool iterative, bool coupled, bool
  * These fixtures check rank-one stagnation/enrichment, restarting from a converged TT,
  * backward block transfers after incomplete local solves, and invalid-input rejection.
  */
-bool run_edge_cases()
+template <typename operator_t>
+bool run_edge_cases(const operator_t& a, const std::string& format, size_t dense_core_size)
 {
   bool check = true;
-  const auto a = make_hamiltonian<3, double>(4, true, false);
   std::mt19937 generator(732);
   boba::TensorTrain<3, boba::host_space, double> initial(a.core_cols());
   initial.fill_with(1.0);
   boba::TensorTrainDMRGEigensolver<double> solver;
   solver.sites_per_step = 1;
+  solver.max_dense_operator_core_size = dense_core_size;
   solver.max_direct_solve_size = 10000;
   solver.max_sweeps = 5;
 
@@ -340,7 +358,10 @@ bool run_edge_cases()
   block_solver.local_max_iterations = 5;
   block_solver.max_sweeps = 30;
   block_solver.residual_truncation = true;
-  const auto block = block_solver.solve(coupled, generator);
+  const auto block = with_operator_format(coupled, format, [&](const auto& op)
+  {
+    return block_solver.solve(op, generator);
+  });
   pass_or_fail_bool(check, block.converged && block.sweeps > 1);
   pass_or_fail_bool(check, block.unconverged_local_solves > 0);
   boba::HermitianEigen<boba::host_space, double> reference;
@@ -394,17 +415,60 @@ bool run_edge_cases()
     solver.solve(a, initial, generator);
   });
   auto rectangular = a;
-  rectangular.cores[0].resize({1, 4, 3, a.cores[0].sizes(3)});
+  using operator_core_t = std::remove_cvref_t<decltype(a.cores[0])>;
+  rectangular.cores[0] = operator_core_t({1, 4, 3, a.cores[0].sizes(3)});
   rejects([&]()
   {
     solver.solve(rectangular, generator);
   });
+  if constexpr (boba::IsSparseCoreType<operator_core_t>)
+  {
+    // An empty interior sparse core makes the whole operator zero. Keep its
+    // nonunit bond extents to exercise empty contractions and TT certification.
+    auto zero = a;
+    zero.cores[1] = operator_core_t(a.cores[1].sizes());
+    auto zero_solver = solver;
+    zero_solver.number_eigenpairs = 3;
+    for (const size_t width : {size_t(1), size_t(2)})
+    {
+      zero_solver.sites_per_step = width;
+      for (const size_t direct_size : {size_t(0), size_t(10000)})
+      {
+        zero_solver.max_direct_solve_size = direct_size;
+        const auto zero_result = zero_solver.solve(zero, generator);
+        pass_or_fail_bool(check, zero_result.converged);
+        pass_or_fail(check, boba::norm_frobenius(zero_result.eigenvalues), 1.0e-12);
+        pass_or_fail(check, boba::norm_frobenius(zero_result.residuals), 1.0e-12);
+      }
+    }
+
+    auto disconnected = a;
+    disconnected.cores[1] = operator_core_t({1, 4, 4, a.cores[1].sizes(3)});
+    rejects([&]()
+    {
+      solver.solve(disconnected, generator);
+    });
+    boba::HermitianEigen<boba::host_space, double> dense_reference;
+    dense_reference(make_hamiltonian<3, double>(4, true, false).decompress());
+    const auto enriched_values = enriched.eigenvalues.const_view();
+    const auto reference_values = dense_reference.eigenvalues.const_view();
+    pass_or_fail(check, enriched_values(0) - reference_values(0), 1.0e-8);
+
+    // Reusing the solver with a scaled operator must scale its ground eigenvalue.
+    const auto changed = with_operator_format(2.0 * make_hamiltonian<3, double>(4, true, false), format, [&](const auto& op)
+    {
+      return solver.solve(op, enriched.eigenvectors[0], generator);
+    });
+    pass_or_fail_bool(check, changed.converged);
+    const auto changed_values = changed.eigenvalues.const_view();
+    pass_or_fail(check, changed_values(0) - 2.0 * enriched_values(0), 1.0e-8);
+  }
   return check;
 }
 
 /** @brief Nonseparable eigenvectors and a near-zero cluster from a prescribed spectrum. */
 template <typename data_t>
-bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncation)
+bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncation, const std::string& format, size_t dense_core_size)
 {
   using matrix_t = boba::Matrix<boba::host_space, data_t>;
   bool check = true;
@@ -451,6 +515,7 @@ bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncat
   boba::TensorTrainDMRGEigensolver<data_t> solver;
   solver.number_eigenpairs = states;
   solver.sites_per_step = sites;
+  solver.max_dense_operator_core_size = dense_core_size;
   solver.max_direct_solve_size = iterative ? 0 : 10000;
   solver.local_max_iterations = 300;
   solver.max_sweeps = 40;
@@ -458,7 +523,10 @@ bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncat
   solver.convergence_tolerance = 1.0e-9;
   solver.truncation_tolerance = 1.0e-13;
   solver.residual_truncation = residual_truncation;
-  const auto result = solver.solve(a, generator);
+  const auto result = with_operator_format(a, format, [&](const auto& op)
+  {
+    return solver.solve(op, generator);
+  });
   matrix_t vectors({n, states});
   for (size_t state = 0; state < states; ++state)
   {
@@ -488,7 +556,7 @@ bool run_prescribed_spectrum(size_t sites, bool iterative, bool residual_truncat
  * Every cut has equal nonzero Schmidt values: n at outer cuts, n^2 at the middle.
  */
 bool run_known_rank(size_t n, size_t states, size_t sites, bool iterative,
-                    bool residual_truncation, size_t kickrank, bool capped, size_t local_iterations)
+                    bool residual_truncation, size_t kickrank, bool capped, size_t local_iterations, const std::string& format, size_t dense_core_size)
 {
   using matrix_t = boba::Matrix<boba::host_space, double>;
   using operator_t = boba::TensorTrainMatrix<4, boba::host_space, double>;
@@ -539,6 +607,7 @@ bool run_known_rank(size_t n, size_t states, size_t sites, bool iterative,
   boba::TensorTrainDMRGEigensolver<double> solver;
   solver.number_eigenpairs = states;
   solver.sites_per_step = sites;
+  solver.max_dense_operator_core_size = dense_core_size;
   solver.max_direct_solve_size = iterative ? 0 : 10000;
   solver.max_allowed_ranks = capped ? n * n - 1 : n * n;
   solver.max_sweeps = capped ? 2 : 40;
@@ -548,12 +617,10 @@ bool run_known_rank(size_t n, size_t states, size_t sites, bool iterative,
   solver.truncation_tolerance = 1.0e-12;
   solver.residual_truncation = residual_truncation;
   std::mt19937 generator(6132);
-  const auto started = std::chrono::steady_clock::now();
-  const auto result = solver.solve(a, generator);
-  std::cout << "solve_seconds " << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
-            << ", sweeps " << result.sweeps << ", max_local_size " << result.max_local_size
-            << ", local_iterations " << result.local_iterations
-            << ", local_operator_applications " << result.local_operator_applications << '\n';
+  const auto result = with_operator_format(a, format, [&](const auto& op)
+  {
+    return solver.solve(op, generator);
+  });
   const auto values = result.eigenvalues.const_view();
   matrix_t vectors({n * n * n * n, states});
   for (size_t state = 0; state < states; ++state)
@@ -643,6 +710,18 @@ bool run_known_rank(size_t n, size_t states, size_t sites, bool iterative,
   else
   {
     pass_or_fail_bool(check, result.converged);
+    if (format != "dense")
+    {
+      auto restart_solver = solver;
+      restart_solver.number_eigenpairs = 1;
+      restart_solver.kickrank = 0;
+      const auto restarted = with_operator_format(a, format, [&](const auto& op)
+      {
+        return restart_solver.solve(op, result.eigenvectors[0], generator);
+      });
+      pass_or_fail_bool(check, restarted.converged && restarted.sweeps == 1);
+      pass_or_fail(check, boba::norm_frobenius(restarted.eigenvalues), 1.0e-8);
+    }
     if (iterative)
     {
       pass_or_fail_bool(check, result.iterative_local_solves > 0);
@@ -657,7 +736,9 @@ int main(int argc, char** argv)
   // separate from sweep width so all scalar/block and one-/two-site combinations
   // exercise the same public solver interface.
   size_t states = 1, sites = 2, dimension = 3, kickrank = 0, points = 4, local_iterations = 200, direct_size = 10000;
+  size_t dense_core_size = size_t(8) * 1024 * 1024;
   double coupling = 0.35;
+  std::string format = "dense";
   bool clustered = false, tt_reference = false, prescribed_spectrum = false, known_rank = false;
   bool iterative = false, coupled = false, degenerate = false, complex_data = false;
   bool residual_truncation = false, capped = false, verbose = false, edge_cases = false;
@@ -682,6 +763,8 @@ int main(int argc, char** argv)
   args.add_optional_argument(direct_size, "", "--direct_size", "Dense local dimension threshold");
   args.add_optional_argument(prescribed_spectrum, "", "--prescribed_spectrum", "Random eigenvectors, unequal mode sizes, and three clustered near-zero eigenvalues");
   args.add_optional_argument(known_rank, "", "--known_rank", "Interleaved entangled pairs with exact ground TT ranks (1,n,n^2,n,1), real scalars");
+  args.add_optional_argument(format, "", "--operator_format", "TT operator storage: dense, coo, or bcoo");
+  args.add_optional_argument(dense_core_size, "", "--dense_core_size", "Maximum entries in a temporary dense operator core; zero uses sparse column batches");
   args.parse_check();
   boba::init();
   bool check = false;
@@ -696,32 +779,35 @@ int main(int argc, char** argv)
       {
         throw std::invalid_argument("Known-rank fixture currently uses real scalars");
       }
-      check = run_known_rank(points, states, sites, iterative, residual_truncation, kickrank, capped, local_iterations);
+      check = run_known_rank(points, states, sites, iterative, residual_truncation, kickrank, capped, local_iterations, format, dense_core_size);
     }
     else if (prescribed_spectrum)
     {
-      check = complex_data ? run_prescribed_spectrum<std::complex<double>>(sites, iterative, residual_truncation)
-                           : run_prescribed_spectrum<double>(sites, iterative, residual_truncation);
+      check = complex_data ? run_prescribed_spectrum<std::complex<double>>(sites, iterative, residual_truncation, format, dense_core_size)
+                           : run_prescribed_spectrum<double>(sites, iterative, residual_truncation, format, dense_core_size);
     }
     else if (edge_cases)
     {
-      check = run_edge_cases();
+      check = with_operator_format(make_hamiltonian<3, double>(4, true, false), format, [&](const auto& op)
+      {
+        return run_edge_cases(op, format, dense_core_size);
+      });
     }
     else if (dimension == 1)
     {
       check = complex_data
-                ? run_example<1, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size)
-                : run_example<1, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
+                ? run_example<1, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size, format, dense_core_size)
+                : run_example<1, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size, format, dense_core_size);
     }
     else if (dimension == 3)
     {
       check = complex_data
-                ? run_example<3, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size)
-                : run_example<3, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
+                ? run_example<3, std::complex<double>>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size, format, dense_core_size)
+                : run_example<3, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size, format, dense_core_size);
     }
     else if (dimension == 4 && !complex_data)
     {
-      check = run_example<4, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size);
+      check = run_example<4, double>(states, sites, iterative, coupled, degenerate, residual_truncation, kickrank, capped, verbose, points, coupling, clustered, tt_reference, local_iterations, direct_size, format, dense_core_size);
     }
     else
     {

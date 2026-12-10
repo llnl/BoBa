@@ -287,6 +287,41 @@ void eigen_gemm(
 }
 
 /**
+ * @brief Accumulates a product into a strided host matrix view without copying.
+ * Views must have unit row strides; the output must not overlap either input.
+ * The optional left transpose is algebraic and does not conjugate complex values.
+ */
+template <typename A_view_t, typename B_view_t, typename C_view_t>
+void eigen_gemm_accumulate(
+  A_view_t const& matrix_A,
+  B_view_t const& matrix_B,
+  C_view_t const& matrix_C,
+  bool transpose_A = false)
+{
+  using EigenMatrix = Eigen::Matrix<typename C_view_t::data_t, Eigen::Dynamic, Eigen::Dynamic>;
+  using stride_t = Eigen::OuterStride<>;
+  boba_assert(matrix_A.strides(0) == 1 && matrix_B.strides(0) == 1 && matrix_C.strides(0) == 1,
+              "eigen_gemm_accumulate requires unit row strides");
+  Eigen::Map<const EigenMatrix, 0, stride_t> A_map(
+    matrix_A.const_data(), static_cast<Eigen::Index>(matrix_A.sizes(0)), static_cast<Eigen::Index>(matrix_A.sizes(1)),
+    stride_t(static_cast<Eigen::Index>(matrix_A.strides(1))));
+  Eigen::Map<const EigenMatrix, 0, stride_t> B_map(
+    matrix_B.const_data(), static_cast<Eigen::Index>(matrix_B.sizes(0)), static_cast<Eigen::Index>(matrix_B.sizes(1)),
+    stride_t(static_cast<Eigen::Index>(matrix_B.strides(1))));
+  Eigen::Map<EigenMatrix, 0, stride_t> C_map(
+    matrix_C.data(), static_cast<Eigen::Index>(matrix_C.sizes(0)), static_cast<Eigen::Index>(matrix_C.sizes(1)),
+    stride_t(static_cast<Eigen::Index>(matrix_C.strides(1))));
+  if (transpose_A)
+  {
+    C_map.noalias() += A_map.transpose() * B_map;
+  }
+  else
+  {
+    C_map.noalias() += A_map * B_map;
+  }
+}
+
+/**
  * @brief Solves a least-squares system with Eigen's column-pivoted QR.
  * @tparam data_t Scalar type.
  * @tparam index_t Index type.
@@ -767,6 +802,21 @@ void eigen_gemm(
   detail::ignore(matrix_B);
   detail::ignore(matrix_C);
   boba_error("Build error! You are trying to run eigen_gemm without BOBA_ENABLE_EIGEN");
+}
+
+/** @brief Reports that Eigen matrix-product accumulation support is unavailable. */
+template <typename A_view_t, typename B_view_t, typename C_view_t>
+void eigen_gemm_accumulate(
+  A_view_t const& matrix_A,
+  B_view_t const& matrix_B,
+  C_view_t const& matrix_C,
+  bool transpose_A = false)
+{
+  detail::ignore(matrix_A);
+  detail::ignore(matrix_B);
+  detail::ignore(matrix_C);
+  detail::ignore(transpose_A);
+  boba_error("Build error! You are trying to run eigen_gemm_accumulate without BOBA_ENABLE_EIGEN");
 }
 
 /**

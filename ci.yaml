@@ -129,6 +129,114 @@
       inputs: "--known_rank --points 4 --iterative --capped"
       skip: [cuda, hip]
 
+    # Native sparse cores: independent Schmidt-rank/projector oracles, complex
+    # contractions, both local solvers, caller-provided starts, and empty cores.
+    dmrg_eig_coo_known_rank4_dense_block:
+      inputs: "--operator_format coo --known_rank --points 2 --states 2"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank16_dense:
+      inputs: "--operator_format coo --known_rank --points 4 --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank16_iterative:
+      inputs: "--operator_format coo --known_rank --points 4 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank16_one_site_residual:
+      inputs: "--operator_format coo --known_rank --points 4 --states 3 --sites 1 --iterative --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank36:
+      inputs: "--operator_format coo --known_rank --points 6 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank_insufficient_cap:
+      inputs: "--operator_format coo --known_rank --points 4 --iterative --capped"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_one_site_block:
+      inputs: "--operator_format coo --complex --sites 1 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_two_site_iterative:
+      inputs: "--operator_format coo --complex --iterative --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_single_mode:
+      inputs: "--operator_format coo --dimension 1 --states 4 --complex"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_unequal_modes:
+      inputs: "--operator_format coo --prescribed_spectrum --complex --sites 1 --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_coo_initial_empty_and_invalid:
+      inputs: "--operator_format coo --edge_cases"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank4_dense_block:
+      inputs: "--operator_format bcoo --known_rank --points 2 --states 2"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_dense:
+      inputs: "--operator_format bcoo --known_rank --points 4 --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_iterative:
+      inputs: "--operator_format bcoo --known_rank --points 4 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_one_site_residual:
+      inputs: "--operator_format bcoo --known_rank --points 4 --states 3 --sites 1 --iterative --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank36:
+      inputs: "--operator_format bcoo --known_rank --points 6 --iterative --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank_insufficient_cap:
+      inputs: "--operator_format bcoo --known_rank --points 4 --iterative --capped"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_one_site_block:
+      inputs: "--operator_format bcoo --complex --sites 1 --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_two_site_iterative:
+      inputs: "--operator_format bcoo --complex --iterative --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_single_mode:
+      inputs: "--operator_format bcoo --dimension 1 --states 4 --complex"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_unequal_modes:
+      inputs: "--operator_format bcoo --prescribed_spectrum --complex --sites 1 --residual_truncation"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_initial_empty_and_invalid:
+      inputs: "--operator_format bcoo --edge_cases"
+      skip: [cuda, hip]
+
+    # Dense sparse-core merging: size-limit fallback, complex
+    # two-site products, and independent rank-16/rank-36 ground-state checks.
+    dmrg_eig_coo_known_rank16_batched_assembly:
+      inputs: "--operator_format coo --known_rank --points 4 --kickrank 2 --dense_core_size 0"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank16_limited_dense_core:
+      inputs: "--operator_format coo --known_rank --points 4 --kickrank 2 --dense_core_size 12500"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank16_one_site_dense:
+      inputs: "--operator_format coo --known_rank --points 4 --states 3 --sites 1"
+      skip: [cuda, hip]
+    dmrg_eig_coo_known_rank36_dense:
+      inputs: "--operator_format coo --known_rank --points 6 --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_two_site_dense:
+      inputs: "--operator_format coo --complex --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_coo_complex_two_site_batched_assembly:
+      inputs: "--operator_format coo --complex --states 3 --coupled --dense_core_size 0"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_batched_assembly:
+      inputs: "--operator_format bcoo --known_rank --points 4 --kickrank 2 --dense_core_size 0"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_limited_dense_core:
+      inputs: "--operator_format bcoo --known_rank --points 4 --kickrank 2 --dense_core_size 12500"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank16_one_site_dense:
+      inputs: "--operator_format bcoo --known_rank --points 4 --states 3 --sites 1"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_known_rank36_dense:
+      inputs: "--operator_format bcoo --known_rank --points 6 --kickrank 2"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_two_site_dense:
+      inputs: "--operator_format bcoo --complex --states 3 --coupled"
+      skip: [cuda, hip]
+    dmrg_eig_bcoo_complex_two_site_batched_assembly:
+      inputs: "--operator_format bcoo --complex --states 3 --coupled --dense_core_size 0"
+      skip: [cuda, hip]
+
   tutorial_0_objects_loops:
     tutorial_0_objects_loops:
       skip: []
