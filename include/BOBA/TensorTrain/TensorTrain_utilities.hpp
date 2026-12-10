@@ -4,6 +4,8 @@
 
 #include "BOBA/boba.hpp"
 
+#include <span>
+
 namespace boba
 {
 /**
@@ -32,16 +34,49 @@ TensorTrain<dimension, space, data_t> compress_to_TensorTrain(
 }
 
 /**
+ * @brief Compress dense data into a runtime-order train with the supplied extents.
+ * @note A vector input is flattened with the first physical axis varying fastest.
+ */
+template <size_t dimension, execution_space space, typename data_t>
+TensorTrain<0, space, data_t> compress_to_TensorTrain(
+  const Tensor<dimension, space, data_t>& tensor,
+  const std::vector<index_t>& sizes,
+  real_type_t<data_t> svd_tolerance_relative = -1.0,
+  real_type_t<data_t> svd_tolerance_absolute = -1.0)
+{
+  BOBA_CALI_MARK
+  TensorTrain<0, space, data_t> new_tt(sizes);
+  if (svd_tolerance_relative > 0.0)
+  {
+    new_tt.svd_tolerance_relative = svd_tolerance_relative;
+  }
+  if (svd_tolerance_absolute > 0.0)
+  {
+    new_tt.svd_tolerance_absolute = svd_tolerance_absolute;
+  }
+  new_tt.compress(tensor);
+  return new_tt;
+}
+
+/**
  * \brief
  * Constructs a rank-one tt from a sequence of vectors
  */
 
-template <size_t dimension, execution_space space, typename data_t>
-TensorTrain<dimension, space, data_t> make_tt_from_vectors(Array<Vector<space, data_t>, dimension> const& vectors)
+template <size_t dimension = 0, execution_space space, typename data_t>
+TensorTrain<dimension, space, data_t> make_tt_from_vectors(std::span<const Vector<space, data_t>> vectors)
 {
   BOBA_CALI_MARK
-  Array<size_t, dimension> sizes;
-  for (size_t d = 0; d < dimension; d++)
+  typename TensorTrain<dimension, space, data_t>::index_array sizes;
+  if constexpr (dimension == 0)
+  {
+    sizes.resize(vectors.size());
+  }
+  else
+  {
+    boba_always_assert_equal(vectors.size(), dimension, "Wrong number of vectors");
+  }
+  for (size_t d = 0; d < vectors.size(); d++)
   {
     sizes[d] = vectors[d].size();
   }
@@ -49,11 +84,24 @@ TensorTrain<dimension, space, data_t> make_tt_from_vectors(Array<Vector<space, d
   TensorTrain<dimension, space, data_t> new_tt(sizes);
   new_tt.fill_with_zeros();
 
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < vectors.size(); d++)
   {
     new_tt.cores[d].reshape(vectors[d]);
   }
   return new_tt;
+}
+
+template <size_t dimension, execution_space space, typename data_t>
+TensorTrain<dimension, space, data_t> make_tt_from_vectors(Array<Vector<space, data_t>, dimension> const& vectors)
+{
+  return make_tt_from_vectors<dimension>(std::span<const Vector<space, data_t>>{vectors.data(), vectors.size()});
+}
+
+/** @brief Construct a runtime-order rank-one train from a vector of physical factors. */
+template <execution_space space, typename data_t>
+TensorTrain<0, space, data_t> make_tt_from_vectors(const std::vector<Vector<space, data_t>>& vectors)
+{
+  return make_tt_from_vectors(std::span<const Vector<space, data_t>>{vectors});
 }
 
 /**

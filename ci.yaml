@@ -145,6 +145,10 @@
     tutorial_3_tensor_trains:
       skip: []
 
+  tutorial_3_runtime_tensor_trains:
+    tutorial_3_runtime_tensor_trains:
+      skip: [cuda, hip]
+
   tutorial_4_tucker:
     tutorial_4_tucker:
       skip: [hip]
@@ -435,6 +439,14 @@
   test_boba_tensor_train:
     test_boba_tensor_train:
       skip: [hip]
+
+  test_runtime_tensor_train:
+    runtime_tt_small_extents:
+      inputs: "--resolution 2"
+      skip: [cuda, hip]
+    runtime_tt_unequal_extents:
+      inputs: "--resolution 4"
+      skip: [cuda, hip]
 
   test_simplicial_multiindexer:
     test_simplicial_multiindexer:

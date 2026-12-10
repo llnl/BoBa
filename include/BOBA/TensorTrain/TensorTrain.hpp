@@ -10,6 +10,9 @@ namespace boba
 /**
  * \brief
  * Tensor train. Choo choo!
+ * \tparam dimension Fixed order, or zero for runtime order. Runtime dense data is
+ * stored in a vector with the first physical axis varying fastest.
+ * Runtime order is supported only for CPU execution.
 \verbatim
     (1, r_0)     (r_0, r_1)    (r_1, r_2)    (r_d-2, r_d-1)  (r_d-1, 1)
  ___  ____     __   ____      ___  ____         ___  ____       ____
@@ -23,24 +26,41 @@ namespace boba
 template <size_t dimension, ::boba::execution_space space, typename _data_t>
 struct TensorTrain
 {
+  static_assert(dimension > 0 || space == execution_space::CPU,
+    "Runtime-order tensor trains only support CPU execution");
+
   // -------------------------------------------------------------------------------------
   // Typedefs
   // -------------------------------------------------------------------------------------
 
   using data_t = _data_t;
   using real_data_t = real_type_t<data_t>;
+  using index_array = std::conditional_t<dimension == 0, std::vector<index_t>, Array<index_t, dimension>>;
+  using rank_array = std::conditional_t<dimension == 0, std::vector<size_t>, Array<size_t, dimension + 1>>;
+  using scalar_array = std::conditional_t<dimension == 0, std::vector<data_t>, Array<data_t, dimension>>;
+  using dense_tensor = Tensor<dimension == 0 ? 1 : dimension, space, data_t>;
 
   // -------------------------------------------------------------------------------------
   // Member objects
   // -------------------------------------------------------------------------------------
 
   std::string m_name = "TensorTrain";
-  ::boba::Array<size_t, dimension + 1> max_ranks = ::boba::filled_array<dimension + 1>(highest_value<size_t>());
+  rank_array max_ranks = []
+  {
+    if constexpr (dimension == 0)
+    {
+      return std::vector<size_t>(1, highest_value<size_t>());
+    }
+    else
+    {
+      return filled_array<dimension + 1>(highest_value<size_t>());
+    }
+  }();
 
   real_data_t svd_tolerance_relative = static_cast<real_data_t>(1.0e-12);
   real_data_t svd_tolerance_absolute = static_cast<real_data_t>(1.0e-12);
 
-  ::boba::Array<Tensor<3, space, _data_t>, dimension> cores;
+  std::vector<Tensor<3, space, _data_t>> cores = std::vector<Tensor<3, space, _data_t>>(dimension);
 
   // -------------------------------------------------------------------------------------
   // Constructors/destructors
@@ -51,7 +71,12 @@ struct TensorTrain
    * Construct from array of sizes and max ranks, then call resize. Instantiated object is the zero tensor train.
    */
 
-  TensorTrain(::boba::Array<index_t, dimension> input_sizes)
+  TensorTrain(::boba::Array<index_t, dimension> input_sizes) requires(dimension > 0)
+  {
+    this->resize(input_sizes);
+  }
+
+  TensorTrain(std::vector<index_t> input_sizes) requires(dimension == 0)
   {
     this->resize(input_sizes);
   }
@@ -81,8 +106,12 @@ struct TensorTrain
         max_ranks(rhs.max_ranks),
         svd_tolerance_relative(rhs.svd_tolerance_relative),
         svd_tolerance_absolute(rhs.svd_tolerance_absolute),
-        cores(::boba::typed_array<Tensor<3, space, _data_t>>(rhs.cores))
+        cores(rhs.cores.size())
   {
+    for (size_t d = 0; d < cores.size(); d++)
+    {
+      cores[d] = rhs.cores[d];
+    }
   }
 
   /**
@@ -96,7 +125,11 @@ struct TensorTrain
     max_ranks = rhs.max_ranks;
     svd_tolerance_absolute = rhs.svd_tolerance_absolute;
     svd_tolerance_relative = rhs.svd_tolerance_relative;
-    cores = ::boba::typed_array<Tensor<3, space, _data_t>>(rhs.cores);
+    cores.resize(rhs.cores.size());
+    for (size_t d = 0; d < cores.size(); d++)
+    {
+      cores[d] = rhs.cores[d];
+    }
     return *this;
   }
 
@@ -106,25 +139,35 @@ struct TensorTrain
    * \brief Resize the tensor train and reinitialize every core to zero.
    *
    * Unlike `Tensor::resize`, this does not preserve overlapping entries.
+   * Fixed-order trains allow zero extents for empty storage; runtime-order
+   * trains require positive extents.
    *
    * \param[in] input_sizes tensor extents for each core
    */
 
-  void resize(::boba::Array<index_t, dimension> input_sizes)
+  void resize(index_array const& input_sizes)
   {
-    checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    boba_always_assert_positive(input_sizes.size(), "A tensor train needs at least one core");
+    cores.resize(input_sizes.size());
+    if constexpr (dimension == 0)
     {
+      max_ranks.resize(cores.size() + 1, highest_value<size_t>());
+    }
+    for (size_t d = 0; d < cores.size(); d++)
+    {
+      if constexpr (dimension == 0)
+      {
+        boba_always_assert_positive(input_sizes[d], "Core extents must be positive");
+      }
       cores[d].resize({1, input_sizes[d], 1});
       cores[d].fill_with_zeros();
     }
-    checkpoint();
   }
 
   void rename(std::string_view new_name)
   {
     m_name = new_name;
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       this->cores[d].rename(m_name + "_core_" + std::to_string(d));
     }
@@ -138,7 +181,7 @@ struct TensorTrain
     size_t indent = 1) const
   {
     std::cout << write_indent(indent) << m_name << std::endl;
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       std::cout << write_indent(indent + 1) << "core " << d << std::endl;
       std::cout << write_indent(indent + 2) << cores[d].name() << std::endl
@@ -170,6 +213,10 @@ struct TensorTrain
   [[nodiscard]]
   std::string sizes_string() const
   {
+    if (cores.empty())
+    {
+      return " ( )";
+    }
     std::string string_of_sizes = "";
     string_of_sizes += " ( " + std::to_string(sizes(0));
     for (size_t d = 1; d < get_number_cores(); d++)
@@ -201,7 +248,7 @@ struct TensorTrain
    * \return number of cores
    */
 
-  static constexpr size_t get_number_cores()
+  size_t get_number_cores() const noexcept
   {
     return get_dimension();
   }
@@ -212,30 +259,28 @@ struct TensorTrain
    * \return tensor dimension
    */
 
-  static constexpr size_t get_dimension()
+  size_t get_dimension() const noexcept
   {
-    return dimension;
+    return cores.size();
   }
 
   [[nodiscard]]
   size_t get_ranks_left(size_t i) const
   {
-    boba_always_assert_lt(i, dimension, "invalid core number");
-    return this->cores[i].sizes(0);
+    return this->cores.at(i).sizes(0);
   }
 
   [[nodiscard]]
   size_t get_ranks_right(size_t i) const
   {
-    boba_always_assert(i < dimension, "invalid core number");
-    return this->cores[i].sizes(2);
+    return this->cores.at(i).sizes(2);
   }
 
   [[nodiscard]]
-  Array<size_t, dimension> get_ranks_left() const
+  Array<size_t, dimension> get_ranks_left() const requires(dimension > 0)
   {
-    Array<size_t, dimension> ranks;
-    for (size_t d = 0; d < dimension; d++)
+    Array<size_t, dimension> ranks{0};
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       ranks[d] = get_ranks_left(d);
     }
@@ -243,10 +288,10 @@ struct TensorTrain
   }
 
   [[nodiscard]]
-  Array<size_t, dimension> get_ranks_right() const
+  Array<size_t, dimension> get_ranks_right() const requires(dimension > 0)
   {
-    Array<size_t, dimension> ranks;
-    for (size_t d = 0; d < dimension; d++)
+    Array<size_t, dimension> ranks{0};
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       ranks[d] = get_ranks_right(d);
     }
@@ -254,10 +299,35 @@ struct TensorTrain
   }
 
   [[nodiscard]]
+  std::vector<size_t> get_ranks_left() const requires(dimension == 0)
+  {
+    std::vector<size_t> ranks;
+    ranks.resize(get_dimension());
+    for (size_t d = 0; d < get_dimension(); d++)
+    {
+      ranks[d] = get_ranks_left(d);
+    }
+    return ranks;
+  }
+
+  [[nodiscard]]
+  std::vector<size_t> get_ranks_right() const requires(dimension == 0)
+  {
+    std::vector<size_t> ranks;
+    ranks.resize(get_dimension());
+    for (size_t d = 0; d < get_dimension(); d++)
+    {
+      ranks[d] = get_ranks_right(d);
+    }
+    return ranks;
+  }
+
+
+  [[nodiscard]]
   size_t get_number_elements() const
   {
     size_t sum_elements = 0;
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       sum_elements += this->cores[d].get_number_elements();
     }
@@ -269,7 +339,7 @@ struct TensorTrain
   {
     // returns a double since full_sizes can be huge for high dimensions
     double full_size = 1.0;
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       full_size *= sizes(d);
     }
@@ -283,14 +353,29 @@ struct TensorTrain
   [[nodiscard]]
   float compression_rate() const
   {
+    if (get_number_elements() == 0)
+    {
+      return 0.0F;
+    }
     auto cr = static_cast<double>(get_full_size()) / static_cast<double>(get_number_elements());
     return static_cast<float>(std::floor(cr * 100.0) / 100.0);
   }
 
-  Array<size_t, dimension> sizes() const noexcept
+  Array<size_t, dimension> sizes() const noexcept requires(dimension > 0)
   {
     ::boba::Array<size_t, dimension> this_sizes{0};
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
+    {
+      this_sizes[d] = sizes(d);
+    }
+    return this_sizes;
+  }
+
+  std::vector<size_t> sizes() const requires(dimension == 0)
+  {
+    std::vector<size_t> this_sizes;
+    this_sizes.resize(get_dimension());
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       this_sizes[d] = sizes(d);
     }
@@ -299,13 +384,24 @@ struct TensorTrain
 
   size_t ranks(size_t dim) const noexcept
   {
-    return (dim < dimension) ? this->get_ranks_left(dim) : this->get_ranks_right(dimension - 1);
+    return (dim < get_dimension()) ? this->get_ranks_left(dim) : (cores.empty() ? 1_z : this->get_ranks_right(get_dimension() - 1));
   }
 
-  Array<size_t, dimension + 1> ranks() const noexcept
+  Array<size_t, dimension + 1> ranks() const noexcept requires(dimension > 0)
   {
     ::boba::Array<size_t, dimension + 1> this_ranks{0};
-    for (size_t d = 0; d < dimension + 1; d++)
+    for (size_t d = 0; d < get_dimension() + 1; d++)
+    {
+      this_ranks[d] = ranks(d);
+    }
+    return this_ranks;
+  }
+
+  std::vector<size_t> ranks() const requires(dimension == 0)
+  {
+    std::vector<size_t> this_ranks;
+    this_ranks.resize(get_dimension() + 1);
+    for (size_t d = 0; d < get_dimension() + 1; d++)
     {
       this_ranks[d] = ranks(d);
     }
@@ -318,44 +414,6 @@ struct TensorTrain
   }
 
   // -------------------------------------------------------------------------------------
-  // Section: Views
-  // -------------------------------------------------------------------------------------
-
-  using core_view_type = ::boba::TensorView<::boba::DefaultAccessor<data_t>, 3>;
-
-  /**
-   * \brief
-   * Get an array of views of the tt cores
-   */
-
-  ::boba::Array<core_view_type, dimension> get_core_views() const
-  {
-    ::boba::Array<core_view_type, dimension> views;
-    for (size_t d = 0; d < dimension; d++)
-    {
-      views[d] = this->cores[d].view();
-    }
-    return views;
-  }
-
-  using core_const_view_type = ::boba::TensorView<::boba::DefaultAccessor<data_t const>, 3>;
-
-  /**
-   * \brief
-   * Get an array of const views of the tt cores
-   */
-
-  ::boba::Array<core_const_view_type, dimension> get_core_const_views() const
-  {
-    ::boba::Array<core_const_view_type, dimension> views;
-    for (size_t d = 0; d < dimension; d++)
-    {
-      views[d] = this->cores[d].const_view();
-    }
-    return views;
-  }
-
-  // -------------------------------------------------------------------------------------
   // Section: Write
   // -------------------------------------------------------------------------------------
   /**
@@ -365,9 +423,10 @@ struct TensorTrain
 
   void fill_with(data_t x)
   {
+    boba_always_assert_positive(get_dimension(), "Empty train");
     BOBA_CALI_MARK
     set_to_rank_one_scalar_core(this->cores[0], x);
-    for (size_t d = 1; d < dimension; d++)
+    for (size_t d = 1; d < get_dimension(); d++)
     {
       set_to_rank_one_scalar_core(this->cores[d], 1.0);
     }
@@ -390,7 +449,7 @@ struct TensorTrain
   void fill_with_zeros()
   {
     BOBA_CALI_MARK
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       set_to_rank_one_scalar_core(this->cores[d], 0.0);
     }
@@ -401,12 +460,13 @@ struct TensorTrain
   // -------------------------------------------------------------------------------------
 
   data_t unroll_value(
-    const Array<size_t, dimension> indices) const
+    const index_array& indices) const
   {
+    boba_always_assert_equal(indices.size(), get_dimension(), "Wrong number of indices");
     Tensor<1, space, data_t> temp({1});
     temp.fill_with(1);
 
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       auto ranks_left = get_ranks_left(d);
       auto ranks_right = get_ranks_right(d);
@@ -414,6 +474,7 @@ struct TensorTrain
       auto slice_view = slice.view();
       auto core_view = this->cores[d].const_view();
       auto slice_id = indices[d];
+      boba_always_assert_lt(slice_id, sizes(d), "Index out of bounds");
 
       ::boba::loop<space, 2>({ranks_left, ranks_right},
                              [=] __boba_host_device__(::boba::Array<size_t, 2> mids)
@@ -432,67 +493,83 @@ struct TensorTrain
     return temp.sum_reduce();
   }
 
-  Tensor<dimension, space, data_t> unroll_subtensor(
-    const Array<size_t, dimension>& start,
-    const Array<size_t, dimension>& end) const
+  /** @brief Decompress a half-open box; runtime-order output is flattened, first axis fastest. */
+  dense_tensor unroll_subtensor(index_array const& start, index_array const& end) const
   {
     BOBA_CALI_MARK
-    checkpoint();
-
-    Array<size_t, dimension> subtensor_sizes;
-    for (size_t d = 0; d < dimension; d++)
+    boba_always_assert_positive(get_dimension(), "Cannot decompress an empty train");
+    boba_always_assert_equal(start.size(), get_dimension(), "Wrong number of bounds");
+    boba_always_assert_equal(end.size(), get_dimension(), "Wrong number of bounds");
+    if (get_dimension() == 1)
     {
-      subtensor_sizes[d] = end[d] - start[d];
-    }
-
-    if constexpr (dimension == 1)
-    {
-      Tensor<dimension, space, data_t> subtensor(subtensor_sizes);
-      subtensor.fill_with(0.0);
-      size_t offset = start[0];
-      auto subtensor_view = subtensor.atomic_view();
-      auto this_view = this->cores[0].const_view();
-
-      ::boba::loop<space, 3>({subtensor.size(), this->get_ranks_left(0), this->get_ranks_right(0)},
-                             [=] __boba_host_device__(Array<size_t, 3> ijk)
+      boba_always_assert(start[0] < end[0] && end[0] <= sizes(0), "Invalid subtensor bounds");
+      auto output_sizes = sizes();
+      output_sizes[0] = end[0] - start[0];
+      dense_tensor output;
+      if constexpr (dimension == 0)
       {
-        auto [i, l, r] = ijk;
-        subtensor_view(i) += this_view({l, i + offset, r});
+        output.resize({output_sizes[0]});
+      }
+      else
+      {
+        output.resize(output_sizes);
+      }
+      output.fill_with_zeros();
+      auto destination = output.atomic_view();
+      auto source = cores[0].const_view();
+      auto offset = start[0];
+      boba::loop<space, 3>({output.size(), get_ranks_left(0), get_ranks_right(0)},
+        [=] __boba_host_device__(Array<index_t, 3> mid)
+      {
+        destination(mid[0]) += source({mid[1], mid[0] + offset, mid[2]});
       });
-
-      return subtensor;
+      return output;
     }
-
-    Tensor<3, space, _data_t> new_core({1, 1, 1});
-    new_core.rename("new_core");
-    new_core.fill_with(1.0);
-    checkpoint();
-
-    // TODO<optimization> judiciously choose the order
-    for (size_t d = dimension; d > 0; d--)
+    auto extents = sizes();
+    Tensor<3, space, data_t> accumulated({1, 1, 1});
+    accumulated.fill_with(1);
+    for (size_t d = get_dimension(); d > 0; d--)
     {
-      checkpoint();
-      Array<size_t, 2> partial_start{start[d - 1], 0};
-      Array<size_t, 2> partial_end{end[d - 1], new_core.sizes(1)};
-      auto temp_core = partial_decompress_core(partial_start, partial_end, this->cores[d - 1], new_core);
-      new_core = temp_core;
+      auto axis = d - 1;
+      boba_always_assert(start[axis] < end[axis] && end[axis] <= sizes(axis), "Invalid subtensor bounds");
+      extents[axis] = end[axis] - start[axis];
+      if (start[axis] == 0 && end[axis] == sizes(axis))
+      {
+        accumulated = partial_decompress_core(cores[axis], accumulated);
+        continue;
+      }
+      Tensor<3, space, data_t> slice({get_ranks_left(axis), extents[axis], get_ranks_right(axis)});
+      auto source = cores[axis].const_view();
+      auto destination = slice.view();
+      auto offset = start[axis];
+      boba::loop<space, 3>(slice.sizes(), [=] __boba_host_device__(Array<index_t, 3> mid)
+      {
+        destination(mid) = source({mid[0], mid[1] + offset, mid[2]});
+      });
+      accumulated = partial_decompress_core(slice, accumulated);
     }
-
-    //
-    // Recast tensor core into tensor
-    //
-    checkpoint();
-    Tensor<dimension, space, data_t> output(subtensor_sizes);
-    output.reshape(new_core);
-
-    checkpoint();
+    dense_tensor output;
+    if constexpr (dimension == 0)
+    {
+      output.resize({accumulated.size()});
+    }
+    else
+    {
+      output.resize(extents);
+    }
+    output.reshape(accumulated);
     return output;
   }
 
-  boba::Tensor<dimension, space, data_t> decompress() const
+  dense_tensor decompress() const
   {
     BOBA_CALI_MARK
-    return unroll_subtensor(::boba::filled_array<dimension>(0_z), sizes());
+    auto start = sizes();
+    for (auto& index : start)
+    {
+      index = 0;
+    }
+    return unroll_subtensor(start, sizes());
   }
 
   // -------------------------------------------------------------------------------------
@@ -507,24 +584,30 @@ struct TensorTrain
    * The new ttrain will be A B*C D, where * is the unroll operation.
    */
 
-  TensorTrain<dimension - 1, space, data_t> partial_decompress(
+  TensorTrain<dimension == 0 ? 0 : dimension - 1, space, data_t> partial_decompress(
     const size_t dimension_to_decompress) const
   {
+    boba_always_assert(dimension_to_decompress > 0 && dimension_to_decompress < get_dimension(), "Invalid merge position");
     BOBA_CALI_MARK
     checkpoint();
 
     //
     // determine new ttrain parameters
     //
-    constexpr size_t new_dimensions = dimension - 1;
-    Array<size_t, new_dimensions> new_ttrain_sizes;
+    constexpr size_t output_dimension = dimension == 0 ? 0 : dimension - 1;
+    const size_t new_dimensions = get_dimension() - 1;
+    typename TensorTrain<output_dimension, space, data_t>::index_array new_ttrain_sizes;
+    if constexpr (dimension == 0)
+    {
+      new_ttrain_sizes.resize(new_dimensions);
+    }
     for (size_t d = 0; d < dimension_to_decompress - 1; d++)
     {
       new_ttrain_sizes[d] = sizes(d);
     }
     new_ttrain_sizes[dimension_to_decompress - 1] = sizes(dimension_to_decompress - 1) * sizes(dimension_to_decompress);
 
-    for (size_t d = dimension_to_decompress + 1; d < dimension; d++)
+    for (size_t d = dimension_to_decompress + 1; d < get_dimension(); d++)
     {
       new_ttrain_sizes[d - 1] = sizes(d);
     }
@@ -532,7 +615,7 @@ struct TensorTrain
     //
     // Write new train, starting with the cores before the decompressed core
     //
-    TensorTrain<new_dimensions, space, data_t> new_ttrain(new_ttrain_sizes);
+    TensorTrain<output_dimension, space, data_t> new_ttrain(new_ttrain_sizes);
     for (size_t d = 0; d < dimension_to_decompress - 1; d++)
     {
       new_ttrain.cores[d] = this->cores[d];
@@ -549,7 +632,7 @@ struct TensorTrain
     // The remaining non-decompressed cores
     //
     checkpoint();
-    for (size_t d = dimension_to_decompress + 1; d < dimension; d++)
+    for (size_t d = dimension_to_decompress + 1; d < get_dimension(); d++)
     {
       new_ttrain.cores[d - 1] = this->cores[d];
     }
@@ -575,24 +658,31 @@ struct TensorTrain
    * This implies the new ttrain's conrresponding tensor to be equal to the old one modulo a reshape.
    */
 
-  TensorTrain<dimension + 1, space, data_t> insert_dimension(
+  TensorTrain<dimension == 0 ? 0 : dimension + 1, space, data_t> insert_dimension(
     const size_t dimension_to_insert,
     const size_t new_size = 1) const
   {
+    boba_always_assert(dimension_to_insert <= get_dimension(), "Invalid insertion position");
+    boba_always_assert_positive(new_size, "Extent must be positive");
     BOBA_CALI_MARK
     checkpoint();
     //
     // determine new ttrain parameters
     //
-    constexpr size_t new_dimensions = dimension + 1;
-    Array<size_t, new_dimensions> new_ttrain_sizes;
+    constexpr size_t output_dimension = dimension == 0 ? 0 : dimension + 1;
+    const size_t new_dimensions = get_dimension() + 1;
+    typename TensorTrain<output_dimension, space, data_t>::index_array new_ttrain_sizes;
+    if constexpr (dimension == 0)
+    {
+      new_ttrain_sizes.resize(new_dimensions);
+    }
     checkpoint();
     for (size_t d = 0; d < dimension_to_insert; d++)
     {
       new_ttrain_sizes[d] = sizes(d);
     }
     new_ttrain_sizes[dimension_to_insert] = new_size;
-    for (size_t d = dimension_to_insert; d < dimension; d++)
+    for (size_t d = dimension_to_insert; d < get_dimension(); d++)
     {
       new_ttrain_sizes[d + 1] = sizes(d);
     }
@@ -600,7 +690,7 @@ struct TensorTrain
     //
     // write new train
     //
-    TensorTrain<new_dimensions, space, data_t> new_ttrain(new_ttrain_sizes);
+    TensorTrain<output_dimension, space, data_t> new_ttrain(new_ttrain_sizes);
     for (size_t d = 0; d < dimension_to_insert; d++)
     {
       new_ttrain.cores[d] = this->cores[d];
@@ -612,7 +702,7 @@ struct TensorTrain
     {
       new_ranks_left = get_ranks_right(dimension_to_insert - 1);
     }
-    if (dimension_to_insert < dimension)
+    if (dimension_to_insert < get_dimension())
     {
       new_ranks_right = get_ranks_left(dimension_to_insert);
     }
@@ -643,7 +733,7 @@ struct TensorTrain
       });
     }
     checkpoint();
-    for (size_t d = dimension_to_insert; d < dimension; d++)
+    for (size_t d = dimension_to_insert; d < get_dimension(); d++)
     {
       new_ttrain.cores[d + 1] = this->cores[d];
     }
@@ -668,19 +758,21 @@ struct TensorTrain
 
   void add_subtrain(
     TensorTrain const& subtrain,
-    const ::boba::Array<size_t, dimension> initial_index)
+    const index_array& initial_index)
   {
+    boba_always_assert_equal(subtrain.get_dimension(), get_dimension(), "Incompatible orders");
+    boba_always_assert_equal(initial_index.size(), get_dimension(), "Wrong number of offsets");
     BOBA_CALI_MARK
     checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
-      boba_assert(sizes(d) >= (initial_index[d] + subtrain.sizes(d)), "Subtrain size exceeds parent");
+      boba_always_assert(initial_index[d] <= sizes(d) && subtrain.sizes(d) <= sizes(d) - initial_index[d], "Subtrain size exceeds parent");
     }
 
     checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
-      add_subcore(this->cores[d], subtrain.cores[d], d, dimension, initial_index[d]);
+      add_subcore(this->cores[d], subtrain.cores[d], d, get_dimension(), initial_index[d]);
     }
   }
 
@@ -690,7 +782,7 @@ struct TensorTrain
 
   void TensorTrain_add(
     TensorTrain const& input,
-    const ::boba::Array<size_t, dimension> initial_indices)
+    const index_array& initial_indices)
   {
     BOBA_CALI_MARK
     checkpoint();
@@ -705,15 +797,20 @@ struct TensorTrain
 
   void TensorTrain_add(TensorTrain const& input)
   {
+    boba_always_assert_equal(input.get_dimension(), get_dimension(), "Incompatible orders");
     BOBA_CALI_MARK
     checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       boba_assert_equal(input.sizes(d), this->sizes(d), "incompatible sizes");
     }
     checkpoint();
 
-    auto initial_indices = ::boba::filled_array<dimension>(0_z);
+    auto initial_indices = sizes();
+    for (auto& index : initial_indices)
+    {
+      index = 0;
+    }
 
     checkpoint();
     this->add_subtrain(input, initial_indices);
@@ -824,38 +921,47 @@ struct TensorTrain
   // Section: Tensor round
   // -------------------------------------------------------------------------------------
 
-  /**
-   * \brief
-   * Compress an arbitrary tensor of size product(sizes) to this tensor train.
-   */
-
-  void compress(const boba::Tensor<dimension, space, data_t>& input)
+  /** @brief Compress a fixed-order tensor into a runtime-order train with matching extents. */
+  template <size_t input_dimension>
+  void compress(const Tensor<input_dimension, space, data_t>& input) requires(dimension == 0 && input_dimension != 1)
   {
+    boba_always_assert_equal(input_dimension, get_dimension(), "Incompatible orders");
+    for (size_t d = 0; d < get_dimension(); d++)
+    {
+      boba_always_assert_equal(input.sizes(d), sizes(d), "Incompatible shapes");
+    }
+    dense_tensor flattened({input.size()});
+    flattened.reshape(input);
+    compress(flattened);
+  }
+
+  /** @brief Compress dense data; runtime-order input is a flattened vector. */
+  void compress(const dense_tensor& input)
+  {
+    boba_always_assert_positive(get_dimension(), "Empty train");
+    const size_t sizes_product = static_cast<size_t>(get_full_size());
+    boba_always_assert_equal(input.size(), sizes_product, "Incompatible dense size");
     BOBA_CALI_MARK
     checkpoint();
     if constexpr (boba::is_ci_mode())
     {
-      // TODO<bugfix>
-      boba_always_assert(input.sizes() == sizes(), "tensor train not correctly set up to compress this tensor");
+      if constexpr (dimension > 0)
+      {
+        boba_always_assert(input.sizes() == sizes(), "Incompatible tensor shape");
+      }
     }
 
-    if constexpr (dimension == 1_z)
+    if (get_dimension() == 1_z)
     {
       cores[0].resize({1_z, sizes(0), 1_z});
       cores[0].reshape(input);
       return;
     }
 
-    ::boba::Array<boba::SVD<space, data_t>, dimension - 1> svd;
+    boba::SVD<space, data_t> svd;
+    svd.tolerance_relative = svd_tolerance_relative;
+    svd.tolerance_absolute = svd_tolerance_absolute;
 
-    for (size_t d = 0; d < dimension - 1; d++)
-    {
-      svd[d].tolerance_relative = svd_tolerance_relative;
-      svd[d].tolerance_absolute = svd_tolerance_absolute;
-      svd[d].max_kept_singular_values = max_ranks[1 + d];
-    }
-
-    size_t sizes_product = product(sizes());
     checkpoint();
     size_t rows = 1;
     size_t cols = sizes_product;
@@ -868,7 +974,7 @@ struct TensorTrain
     checkpoint();
 
     size_t ranks = 1;
-    for (size_t d = 0; d < dimension - 1; d++)
+    for (size_t d = 0; d + 1 < get_dimension(); d++)
     {
       checkpoint();
       size_t this_size = sizes(d);
@@ -877,21 +983,22 @@ struct TensorTrain
       checkpoint();
       temp_fold.reshape({rows, cols});
       checkpoint();
-      svd[d](temp_fold);
-      apply_as_diagonal_right_in_place(svd[d].S, svd[d].U);
+      svd.max_kept_singular_values = max_ranks[d + 1];
+      svd(temp_fold);
+      apply_as_diagonal_right_in_place(svd.S, svd.U);
       checkpoint();
-      ranks = svd[d].significant_singular_values;
+      ranks = svd.significant_singular_values;
       if (ranks == 0)
       {
         this->fill_with_zeros();
         return;
       }
-      this->cores[d] = write_to_core_from_left_fold(svd[d].U, sizes(d));
-      temp_fold = svd[d].V.transpose();
+      this->cores[d] = write_to_core_from_left_fold(svd.U, sizes(d));
+      temp_fold = svd.V.transpose();
       checkpoint();
     }
     checkpoint();
-    this->cores[dimension - 1] = write_to_core_from_right_fold(temp_fold, sizes(dimension - 1));
+    this->cores[get_dimension() - 1] = write_to_core_from_right_fold(temp_fold, sizes(get_dimension() - 1));
     checkpoint();
   }
 
@@ -907,9 +1014,10 @@ struct TensorTrain
 
   void orthogonalize()
   {
+    boba_always_assert_positive(get_dimension(), "Empty train");
     BOBA_CALI_MARK
     checkpoint();
-    if constexpr (dimension == 1)
+    if (get_dimension() == 1)
     {
       bool left_rank_one = this->get_ranks_left(0) == 1;
       bool right_rank_one = this->get_ranks_right(0) == 1;
@@ -928,7 +1036,7 @@ struct TensorTrain
     boba::QR<space, data_t> qr;
 
     // Perform the left-to-right QR sweep
-    for (size_t d = 0; d < dimension - 1; d++)
+    for (size_t d = 0; d + 1 < get_dimension(); d++)
     {
       checkpoint();
 
@@ -964,11 +1072,12 @@ struct TensorTrain
 
   void round()
   {
+    boba_always_assert_positive(get_dimension(), "Empty train");
     BOBA_CALI_MARK
 
     checkpoint();
 
-    if constexpr (dimension == 1)
+    if (get_dimension() == 1)
     {
       bool left_rank_one = this->get_ranks_left(0) == 1;
       bool right_rank_one = this->get_ranks_right(0) == 1;
@@ -995,7 +1104,7 @@ struct TensorTrain
     this->orthogonalize();
 
     // Perform the right-to-left SVD sweep
-    for (size_t d = dimension - 1; d > 0; d--)
+    for (size_t d = get_dimension() - 1; d > 0; d--)
     {
       checkpoint();
 
@@ -1044,6 +1153,7 @@ struct TensorTrain
 
   void multiply_scalar(data_t x)
   {
+    boba_always_assert_positive(get_dimension(), "Empty train");
     checkpoint();
     this->cores[0] *= x;
   }
@@ -1053,10 +1163,11 @@ struct TensorTrain
    * Multiplies each core of the tensor train by its own scalar, such that A = product(scalars)*A
    */
 
-  void multiply_scalars(const ::boba::Array<data_t, dimension> scalars)
+  void multiply_scalars(const scalar_array& scalars)
   {
+    boba_always_assert_equal(scalars.size(), get_dimension(), "Wrong number of scalars");
     checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       this->cores[d] *= scalars[d];
     }
@@ -1073,6 +1184,8 @@ struct TensorTrain
 
   data_t inner_product(const TensorTrain<dimension, space, _data_t>& input) const
   {
+    boba_always_assert_positive(get_dimension(), "Empty train");
+    boba_always_assert(input.sizes() == sizes(), "Incompatible shapes");
     BOBA_CALI_MARK
     checkpoint();
     boba::Vector<space, data_t> in({1});
@@ -1081,10 +1194,7 @@ struct TensorTrain
     boba::Vector<space, data_t> out;
     out.rename("out");
 
-    // auto this_cores_views = this->get_core_const_views();
-    // auto in_cores_views = input.get_core_const_views();
-
-    for (size_t d = dimension; d > 0; d--)
+    for (size_t d = get_dimension(); d > 0; d--)
     {
       auto contracted_cores = tensor_contraction<1>(
         {'A', 'i', 'C'}, this->cores[d - 1], {'B', 'i', 'D'}, input.cores[d - 1], {'A', 'B', 'C', 'D'});
@@ -1116,13 +1226,15 @@ struct TensorTrain
   template <typename function_type>
   TensorTrain<dimension, space, _data_t> apply_function_elementwise(
     function_type function,
-    Array<size_t, dimension> n_chunks_per_dimension)
+    index_array n_chunks_per_dimension)
   {
     BOBA_CALI_MARK
+    boba_always_assert_positive(get_dimension(), "Empty train");
+    boba_always_assert_equal(n_chunks_per_dimension.size(), get_dimension(), "Wrong number of chunk counts");
     checkpoint();
-    Array<size_t, dimension> chunk_size;
+    auto chunk_size = sizes();
 
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       boba_always_assert_positive(n_chunks_per_dimension[d], "Chunks must be positive.");
       n_chunks_per_dimension[d] = min(n_chunks_per_dimension[d], this->sizes(d));
@@ -1131,22 +1243,31 @@ struct TensorTrain
       n_chunks_per_dimension[d] = boba::ceil(double(this->sizes(d)) / double(chunk_size[d]));
     }
 
-    auto chunks = ::boba::Multiindexer<dimension>(n_chunks_per_dimension);
-    size_t total_chunks = chunks.size();
+    size_t total_chunks = 1;
+    for (auto count : n_chunks_per_dimension)
+    {
+      total_chunks *= count;
+    }
 
     checkpoint();
     TensorTrain<dimension, space, _data_t> output(this->sizes());
 
     for (size_t chunk_id = 0; chunk_id < total_chunks; chunk_id++)
     {
-      auto chunk_multiindex = chunks.multiindex(chunk_id);
+      auto chunk_multiindex = n_chunks_per_dimension;
+      auto remaining = chunk_id;
+      for (size_t d = 0; d < get_dimension(); d++)
+      {
+        chunk_multiindex[d] = remaining % n_chunks_per_dimension[d];
+        remaining /= n_chunks_per_dimension[d];
+      }
 
-      Array<size_t, dimension> begin_indices = filled_array<dimension>(0_z);
-      Array<size_t, dimension> replacement_indices = filled_array<dimension>(0_z);
-      Array<size_t, dimension> end_indices = this->sizes();
-      Array<size_t, dimension> this_chunk_size = this->sizes();
+      auto begin_indices = sizes();
+      auto replacement_indices = sizes();
+      auto end_indices = sizes();
+      auto this_chunk_size = sizes();
 
-      for (size_t d = 0; d < dimension; d++)
+      for (size_t d = 0; d < get_dimension(); d++)
       {
         size_t di = chunk_multiindex[d];
         begin_indices[d] = di * chunk_size[d];
@@ -1198,9 +1319,10 @@ struct TensorTrain
   TensorTrain<dimension, space, _data_t> extract_rank_one_TensorTrain(
     const std::vector<size_t>& rank_indices) const
   {
+    boba_always_assert_equal(rank_indices.size(), get_dimension() + 1, "Wrong number of ranks");
     BOBA_CALI_MARK
 
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       boba_always_assert_ge(rank_indices[d], 0_z, "Must be positive.");
       boba_always_assert_lt(rank_indices[d], get_ranks_left(d), "Attempting to access an out of bounds rank.");
@@ -1212,7 +1334,7 @@ struct TensorTrain
     rank_one.fill_with_zeros();
 
     checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    for (size_t d = 0; d < get_dimension(); d++)
     {
       checkpoint();
       auto core_view = cores[d].const_view();
@@ -1648,7 +1770,7 @@ void write_to_file(const TensorTrain<dimension, space, _data_t>& tt, std::string
   {
     print_filename = std::string(filename);
   }
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < tt.get_dimension(); d++)
   {
     boba::write_to_file(tt.cores[d], print_filename + "_core_" + std::to_string(d));
   }
@@ -1656,12 +1778,13 @@ void write_to_file(const TensorTrain<dimension, space, _data_t>& tt, std::string
 
 /**
  * \brief
- * Read from a file generated from write_to_file
+ * Read core files into a train whose order has already been set by construction or resize.
  */
 
 template <size_t dimension, ::boba::execution_space space, typename _data_t>
 void read_from_file(TensorTrain<dimension, space, _data_t>& tt, std::string_view filename = "")
 {
+  boba_always_assert_positive(tt.get_dimension(), "Resize the train before reading core files");
   std::ofstream file;
   std::string print_filename = "";
 
@@ -1673,7 +1796,7 @@ void read_from_file(TensorTrain<dimension, space, _data_t>& tt, std::string_view
   {
     print_filename = std::string(filename);
   }
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < tt.get_dimension(); d++)
   {
     boba::read_from_file(tt.cores[d], print_filename + "_core_" + std::to_string(d));
   }
@@ -1705,7 +1828,12 @@ void write_to_mat_file(const TensorTrain<dimension, space, _data_t>& tt, std::st
   }
 
   detail::MatFile matlab_file(print_filename, "w");
-  matlab_file.write_cell_array(print_filename, tt.cores);
+  std::vector<Tensor<3, host_space, _data_t>> host_cores(tt.get_dimension());
+  for (size_t d = 0; d < tt.get_dimension(); d++)
+  {
+    host_cores[d] = tt.cores[d];
+  }
+  matlab_file.write_cell_array(print_filename, host_cores);
 }
 
 /**
@@ -1729,7 +1857,21 @@ void read_from_mat_file(TensorTrain<dimension, space, _data_t>& tt, std::string_
   }
 
   detail::MatFile matlab_file(print_filename, "r");
-  matlab_file.read_cell_array(print_filename, tt.cores);
+  std::vector<Tensor<3, host_space, _data_t>> host_cores;
+  matlab_file.read_cell_array(print_filename, host_cores);
+  tt.cores.resize(host_cores.size());
+  for (size_t d = 0; d < tt.get_dimension(); d++)
+  {
+    tt.cores[d] = host_cores[d];
+  }
+  if constexpr (dimension > 0)
+  {
+    boba_always_assert_equal(tt.get_dimension(), dimension, "Incompatible order in MAT-file");
+  }
+  else
+  {
+    tt.max_ranks.resize(tt.get_dimension() + 1, highest_value<size_t>());
+  }
 }
 
 /**
@@ -1747,7 +1889,7 @@ void write_to_hdf5_file(const TensorTrain<dimension, space, _data_t>& tt, std::s
 
   detail::HDF5File h5_file(filename, "w");
 
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < tt.get_dimension(); d++)
   {
     h5_file.write_array(object_name + "_core_" + std::to_string(d), tt.cores[d]);
   }
@@ -1755,12 +1897,13 @@ void write_to_hdf5_file(const TensorTrain<dimension, space, _data_t>& tt, std::s
 
 /**
  * \brief
- * Read from a file generated by write_to_hdf5_file
+ * Read HDF5 cores into a train whose order has already been set by construction or resize.
  */
 
 template <size_t dimension, ::boba::execution_space space, typename _data_t>
 void read_from_hdf5_file(TensorTrain<dimension, space, _data_t>& tt, std::string_view filename, std::string object_name = "")
 {
+  boba_always_assert_positive(tt.get_dimension(), "Resize the train before reading core files");
   if (object_name.empty())
   {
     object_name = tt.name();
@@ -1768,7 +1911,7 @@ void read_from_hdf5_file(TensorTrain<dimension, space, _data_t>& tt, std::string
 
   detail::HDF5File h5_file(filename, "r");
 
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < tt.get_dimension(); d++)
   {
     h5_file.read_array(object_name + "_core_" + std::to_string(d), tt.cores[d]);
   }

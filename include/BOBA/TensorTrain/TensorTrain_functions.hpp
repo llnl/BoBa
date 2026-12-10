@@ -16,7 +16,7 @@ namespace boba
 template <size_t dimension, execution_space space, typename data_t>
 void nan_check(TensorTrain<dimension, space, data_t> const& train)
 {
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < train.get_dimension(); d++)
   {
     ::boba::nan_check(train.cores[d]);
   }
@@ -41,10 +41,11 @@ cumulative_sum(const TensorTrain<dimension, space, data_t>& pdf)
 {
   BOBA_CALI_MARK
 
+  boba_always_assert_positive(pdf.get_dimension(), "Empty train");
   TensorTrain<dimension, space, data_t> cdf(pdf);
   cdf.rename(pdf.name() + "_cumulative_sum");
 
-  for (size_t d = 0; d < dimension; ++d)
+  for (size_t d = 0; d < pdf.get_dimension(); ++d)
   {
     auto core_view = cdf.cores[d].view();
     const index_t rank_left = cdf.cores[d].sizes(0);
@@ -83,7 +84,7 @@ auto norm_frobenius(TensorTrain<dimension, space, data_t> const& train)
   BOBA_CALI_MARK
   auto orthogonalized_train = train;
   orthogonalized_train.orthogonalize();
-  return ::boba::norm_frobenius(orthogonalized_train.cores[dimension - 1]);
+  return ::boba::norm_frobenius(orthogonalized_train.cores.back());
 }
 
 // -------------------------------------------------------------------------------------
@@ -105,20 +106,22 @@ TensorTrain<dimension, space, data_t> elementwise_product(
 {
   BOBA_CALI_MARK
 
+  boba_always_assert(train_A.sizes() == train_B.sizes(), "sizes must match");
   checkpoint();
   TensorTrain<dimension, space, data_t> output(train_A.sizes());
 
-  ::boba::Array<size_t, dimension> new_ranks_left = train_A.get_ranks_left() * train_B.get_ranks_left();
-  ::boba::Array<size_t, dimension> new_ranks_right = train_A.get_ranks_right() * train_B.get_ranks_right();
-  boba_always_assert_equal(train_A.sizes(), train_B.sizes(), "sizes must match");
-  if (product(new_ranks_left * new_ranks_right) == 0)
+  for (size_t d = 0; d < train_A.get_dimension(); d++)
   {
-    output.fill_with_zeros();
-    return output;
+    if (train_A.get_ranks_left(d) == 0 || train_A.get_ranks_right(d) == 0 ||
+        train_B.get_ranks_left(d) == 0 || train_B.get_ranks_right(d) == 0)
+    {
+      output.fill_with_zeros();
+      return output;
+    }
   }
 
   checkpoint();
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < train_A.get_dimension(); d++)
   {
     auto rank_left_indexer = ::boba::Multiindexer<2>({train_A.get_ranks_left(d), train_B.get_ranks_left(d)});
     auto rank_right_indexer = ::boba::Multiindexer<2>({train_A.get_ranks_right(d), train_B.get_ranks_right(d)});
@@ -162,20 +165,16 @@ TensorTrain<dimension, space, data_t> elementwise_square(
   constexpr size_t power = 2;
   checkpoint();
 
-  ::boba::Array<size_t, dimension> new_ranks_left;
-  ::boba::Array<size_t, dimension> new_ranks_right;
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < train.get_dimension(); d++)
   {
-    new_ranks_left[d] = number_nonincreasing_multiindices<power>(train.get_ranks_left(d));
-    new_ranks_right[d] = number_nonincreasing_multiindices<power>(train.get_ranks_right(d));
-    if ((new_ranks_left[d] == 0) or (new_ranks_right[d] == 0))
+    if (train.get_ranks_left(d) == 0 || train.get_ranks_right(d) == 0)
     {
       output.fill_with_zeros();
       return output;
     }
   }
   checkpoint();
-  for (size_t d = 0; d < dimension; d++)
+  for (size_t d = 0; d < train.get_dimension(); d++)
   {
     auto rank_left_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_left(d));
     auto rank_right_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_right(d));
@@ -227,41 +226,35 @@ TensorTrain<dimension, space, data_t> elementwise_square(
  */
 template <size_t power, size_t dimension, execution_space space, typename data_t>
 ::boba::TensorTrain<dimension, space, data_t> elementwise_power_iterative(
-  ::boba::TensorTrain<dimension, space, data_t>& train)
+  ::boba::TensorTrain<dimension, space, data_t> const& train)
 {
   TensorTrain<dimension, space, data_t> output(train.sizes());
 
-  if (power == 0)
+  if constexpr (power == 0)
   {
     output.fill_with(1.0);
     return output;
   }
-  if (power == 1)
+  else if constexpr (power == 1)
   {
     output = train;
     return output;
   }
-
-  constexpr bool is_power_even = is_even(power);
-  constexpr size_t half_power = is_power_even ? power / 2 : (power - 1) / 2;
-  ::boba::TensorTrain<dimension, space, data_t> tt_to_half_power(train.sizes());
-  if (half_power > 1)
-  {
-    tt_to_half_power = elementwise_power_iterative<half_power>(train);
-  }
   else
   {
-    tt_to_half_power = train;
-  }
-  output = boba::elementwise_square(tt_to_half_power);
-  if (!is_power_even)
-  {
+    constexpr bool is_power_even = is_even(power);
+    constexpr size_t half_power = power / 2;
+    auto tt_to_half_power = elementwise_power_iterative<half_power>(train);
+    output = boba::elementwise_square(tt_to_half_power);
+    if constexpr (!is_power_even)
+    {
+      output.round();
+      auto temp = boba::elementwise_product(output, train);
+      output = temp;
+    }
     output.round();
-    auto temp = boba::elementwise_product(output, train);
-    output = temp;
+    return output;
   }
-  output.round();
-  return output;
 }
 
 /**
@@ -282,71 +275,69 @@ TensorTrain<dimension, space, data_t> elementwise_power_direct(
   BOBA_CALI_MARK
 
   TensorTrain<dimension, space, data_t> output(train.sizes());
-  if (power == 0)
+  if constexpr (power == 0)
   {
     output.fill_with(1.0);
     return output;
   }
-  if (power == 1)
+  else if constexpr (power == 1)
   {
     output = train;
     return output;
   }
-
-  checkpoint();
-
-  ::boba::Array<size_t, dimension> new_ranks_left;
-  ::boba::Array<size_t, dimension> new_ranks_right;
-  for (size_t d = 0; d < dimension; d++)
+  else
   {
-    new_ranks_left[d] = number_nonincreasing_multiindices<power>(train.get_ranks_left(d));
-    new_ranks_right[d] = number_nonincreasing_multiindices<power>(train.get_ranks_right(d));
-    if ((new_ranks_left[d] == 0) or (new_ranks_right[d] == 0))
-    {
-      output.fill_with_zeros();
-      return output;
-    }
-  }
-  checkpoint();
-  for (size_t d = 0; d < dimension; d++)
-  {
-    auto rank_left_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_left(d));
-    auto rank_right_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_right(d));
-    auto input_core_view = train.cores[d].const_view();
     checkpoint();
-    Tensor<3, space, data_t> temp_core({rank_left_indexer.total_size(), train.sizes(d), rank_right_indexer.total_size()});
-    auto temp_view = temp_core.view();
-    checkpoint();
-    ::boba::loop<space, 3>(temp_core.sizes(),
-                           [=] __boba_host_device__(::boba::Array<size_t, 3> ijk)
+
+    for (size_t d = 0; d < train.get_dimension(); d++)
     {
-      auto [rank_left, index, rank_right] = ijk;
-      auto left_ranks = rank_left_indexer.multiindex(rank_left);
-      auto right_ranks = rank_right_indexer.multiindex(rank_right);
-
-      size_t number_permutations_of_right_ranks = rank_right_indexer.number_permutations(right_ranks);
-
-      data_t temp_value = 0.;
-
-      for (size_t p = 0; p < number_permutations_of_right_ranks; p++)
+      if (train.get_ranks_left(d) == 0 || train.get_ranks_right(d) == 0)
       {
-        data_t temp_temp_value = 1.0;
-        for (size_t term = 0; term < power; term++)
-        {
-          temp_temp_value *= input_core_view({left_ranks[term], index, right_ranks[term]});
-        }
-        temp_value += temp_temp_value;
-        rank_right_indexer.get_next_permutation(right_ranks);
+        output.fill_with_zeros();
+        return output;
       }
-
-      temp_view({rank_left, index, rank_right}) = temp_value;
-    });
-
+    }
     checkpoint();
-    output.cores[d] = temp_core;
+    for (size_t d = 0; d < train.get_dimension(); d++)
+    {
+      auto rank_left_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_left(d));
+      auto rank_right_indexer = ::boba::SimplicialMultiindexer<power>(train.get_ranks_right(d));
+      auto input_core_view = train.cores[d].const_view();
+      checkpoint();
+      Tensor<3, space, data_t> temp_core({rank_left_indexer.total_size(), train.sizes(d), rank_right_indexer.total_size()});
+      auto temp_view = temp_core.view();
+      checkpoint();
+      ::boba::loop<space, 3>(temp_core.sizes(),
+                             [=] __boba_host_device__(::boba::Array<size_t, 3> ijk)
+      {
+        auto [rank_left, index, rank_right] = ijk;
+        auto left_ranks = rank_left_indexer.multiindex(rank_left);
+        auto right_ranks = rank_right_indexer.multiindex(rank_right);
+
+        size_t number_permutations_of_right_ranks = rank_right_indexer.number_permutations(right_ranks);
+
+        data_t temp_value = 0.;
+
+        for (size_t p = 0; p < number_permutations_of_right_ranks; p++)
+        {
+          data_t temp_temp_value = 1.0;
+          for (size_t term = 0; term < power; term++)
+          {
+            temp_temp_value *= input_core_view({left_ranks[term], index, right_ranks[term]});
+          }
+          temp_value += temp_temp_value;
+          rank_right_indexer.get_next_permutation(right_ranks);
+        }
+
+        temp_view({rank_left, index, rank_right}) = temp_value;
+      });
+
+      checkpoint();
+      output.cores[d] = temp_core;
+    }
+    checkpoint();
+    return output;
   }
-  checkpoint();
-  return output;
 }
 
 /**
@@ -360,7 +351,7 @@ TensorTrain<dimension, space, data_t> elementwise_power_direct(
  */
 template <size_t power, size_t dimension, execution_space space, typename data_t>
 ::boba::TensorTrain<dimension, space, data_t> elementwise_power(
-  ::boba::TensorTrain<dimension, space, data_t>& train,
+  ::boba::TensorTrain<dimension, space, data_t> const& train,
   bool low_memory = true)
 {
   if (low_memory)
@@ -488,19 +479,30 @@ auto norm_difference_frobenius(
   TensorTrain<dimension, space, data_t> temp = tt_A - tt_B;
   checkpoint();
   temp.rename("norm_difference_temp");
-  data_t diff_frobenius = ::boba::norm_frobenius(temp);
-  return diff_frobenius;
+  return ::boba::norm_frobenius(temp);
 }
 
 // -------------------------------------------------------------------------------------
 // Section: FFT
 // -------------------------------------------------------------------------------------
 
-/**
- * \brief
- * fft along one dimension of the decomposition, consistent with fft_along_dimension
- */
+namespace detail
+{
+template <size_t dimension, execution_space space, typename data_t>
+TensorTrain<dimension, space, data_t> fft_tensor_train(
+  const TensorTrain<dimension, space, data_t>& input,
+  index_t transform_dimension,
+  fft_operation operation)
+{
+  boba_always_assert_lt(transform_dimension, input.get_dimension(), "Invalid transform dimension");
+  auto output = input;
+  auto extent_dimension = 1_z;
+  output.cores[transform_dimension] = fft_along_dimension<3, space, real_type_t<data_t>>(input.cores[transform_dimension], extent_dimension, operation);
+  return output;
+}
+} // namespace detail
 
+/** @brief Transform one physical axis, consistent with the dense tensor FFT. */
 template <size_t dimension, execution_space space, typename data_t>
 [[nodiscard]]
 TensorTrain<dimension, space, complex<data_t>> fft_along_dimension(
@@ -508,10 +510,19 @@ TensorTrain<dimension, space, complex<data_t>> fft_along_dimension(
   index_t transform_dimension,
   fft_operation operation)
 {
-  auto output = input;
-  auto extent_dimension = 1_z;
-  output.cores[transform_dimension] = fft_along_dimension<3, space, double>(input.cores[transform_dimension], extent_dimension, operation);
-  return output;
+  return detail::fft_tensor_train(input, transform_dimension, operation);
+}
+
+/** @brief Transform one physical axis of a runtime-order complex train. */
+template <execution_space space, typename data_t>
+  requires(!std::is_same_v<data_t, real_type_t<data_t>>)
+[[nodiscard]]
+TensorTrain<0, space, data_t> fft_along_dimension(
+  const TensorTrain<0, space, data_t>& input,
+  index_t transform_dimension,
+  fft_operation operation)
+{
+  return detail::fft_tensor_train(input, transform_dimension, operation);
 }
 
 } // namespace boba

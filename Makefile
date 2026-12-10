@@ -54,6 +54,7 @@ all: \
 	tutorial_1_tensors \
 	tutorial_2_linear_algebra \
 	tutorial_3_tensor_trains \
+	tutorial_3_runtime_tensor_trains \
 	tutorial_4_tucker \
 	tutorial_5_dimension_trees \
 	tutorial_6_htucker \
@@ -66,6 +67,7 @@ all: \
 	test_ttm_norm \
 	test_tt_solvers \
 	test_boba_tensor_train \
+	test_runtime_tensor_train \
 	test_simplicial_multiindexer \
 	test_tt_pow \
 	test_quantized_tensor_train \
@@ -209,6 +211,21 @@ tutorial_3_tensor_trains${NAME_FLAG}.out: tutorial_3_tensor_trains${NAME_FLAG}.o
 
 tutorial_3_tensor_trains${NAME_FLAG}.o: ${TUTOR_DIR}/tutorial_3_tensor_trains.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c ${TUTOR_DIR}/tutorial_3_tensor_trains.cpp -o tutorial_3_tensor_trains${NAME_FLAG}.o
+
+#######################################################
+ifdef BOBA_CPU
+tutorial_3_runtime_tensor_trains: tutorial_3_runtime_tensor_trains${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+tutorial_3_runtime_tensor_trains${NAME_FLAG}.out: tutorial_3_runtime_tensor_trains${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+tutorial_3_runtime_tensor_trains${NAME_FLAG}.o: ${TUTOR_DIR}/tutorial_3_runtime_tensor_trains.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+else
+tutorial_3_runtime_tensor_trains:
+	echo "Skipping $@${NAME_FLAG}.out (CPU only)"
+endif
 
 #######################################################
 tutorial_4_tucker: tutorial_4_tucker${NAME_FLAG}.out
@@ -426,6 +443,22 @@ test_sparse_tt${NAME_FLAG}.out: test_sparse_tt${NAME_FLAG}.o boba${NAME_FLAG}.o
 
 test_sparse_tt${NAME_FLAG}.o: ${TESTS_DIR}/test_sparse_tt.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c $< -o $@
+
+###############################
+ifdef BOBA_CPU
+test_runtime_tensor_train: test_runtime_tensor_train${NAME_FLAG}.out
+	echo "Done making $@${NAME_FLAG}.out"
+
+test_runtime_tensor_train${NAME_FLAG}.out: test_runtime_tensor_train${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_runtime_tensor_train${NAME_FLAG}.o: ${TESTS_DIR}/test_runtime_tensor_train.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+else
+test_runtime_tensor_train:
+	echo "Skipping $@${NAME_FLAG}.out (CPU only)"
+endif
+
 ###############################
 test_simplicial_multiindexer: test_simplicial_multiindexer${NAME_FLAG}.out
 	echo "Done making $@${NAME_FLAG}.out"

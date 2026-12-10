@@ -96,6 +96,18 @@ void tt_tests(size_t N, bool& check)
     sizes[d] += d;
   }
 
+  const auto empty_sizes = ::boba::filled_array<dimension>(0_z);
+  boba::TensorTrain<dimension, space, double> empty(empty_sizes);
+  pass_or_fail_bool(check, empty.sizes() == empty_sizes);
+  pass_or_fail_bool(check, empty.get_number_elements() == 0);
+  const auto rank_limits = ::boba::filled_array<dimension + 1>(1_z);
+  empty.max_ranks = rank_limits;
+  empty.resize(sizes);
+  pass_or_fail_bool(check, empty.max_ranks == rank_limits);
+  pass_or_fail(check, ::boba::norm_frobenius(empty), error_tolerance);
+  empty.resize(empty_sizes);
+  pass_or_fail_bool(check, empty.get_number_elements() == 0);
+
   //
   // A = ones
   //

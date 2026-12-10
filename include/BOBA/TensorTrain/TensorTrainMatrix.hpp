@@ -10,6 +10,7 @@ namespace boba
 /**
  * \brief
  * Tensor train matrix.
+ * \tparam dimension Positive compile-time order; runtime order is not supported.
 \verbatim
  Example for dimension = 3
 
@@ -23,6 +24,7 @@ namespace boba
   */
 
 template <size_t dimension, ::boba::execution_space space, typename _data_t>
+  requires(dimension > 0)
 struct TensorTrainMatrix
 {
   // -------------------------------------------------------------------------------------
