@@ -7,7 +7,10 @@
 #include <vector>
 
 /*
-  Test BoBa's subtensorview capability
+  Test BoBa's subtensorview capability: a contraction of subtensor views, computed by the tensor-contraction
+  backend (cuTENSOR, hipTensor, or Eigen on the host) and by a naive loop, is compared with the subtensor of
+  the full contraction computed by the same backend. On a GPU build without cuTENSOR or hipTensor there is
+  no backend for the full contraction (the reference), so the test is skipped.
 */
 
 constexpr boba::execution_space space = boba::default_execution_space;
@@ -35,6 +38,17 @@ int main(int argc, char* argv[])
                              "Parameters will scaled by 10^power.");
 
   args.parse_check();
+
+#if !defined(BOBA_CUTENSOR) && !defined(BOBA_HIPTENSOR)
+  if constexpr (!boba::is_host(space))
+  {
+    std::cout << "Subtensor view contraction skipped: a GPU build needs cuTENSOR (BOBA_CUTENSOR=1) or hipTensor "
+                 "(BOBA_HIPTENSOR=1) for the reference contraction"
+              << std::endl;
+    boba::finalize();
+    return final_check(check);
+  }
+#endif
 
   size_t N = 7;
 
