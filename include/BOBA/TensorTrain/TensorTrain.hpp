@@ -11,8 +11,8 @@ namespace boba
  * \brief
  * Tensor train. Choo choo!
  * \tparam dimension Fixed order, or zero for runtime order. Runtime dense data is
- * stored in a vector with the first physical axis varying fastest.
- * Runtime order is supported only for CPU execution.
+ * stored in a vector with the first physical axis varying fastest. For either order the
+ * cores live in `space`; the container of cores and the extents/ranks are host-side.
 \verbatim
     (1, r_0)     (r_0, r_1)    (r_1, r_2)    (r_d-2, r_d-1)  (r_d-1, 1)
  ___  ____     __   ____      ___  ____         ___  ____       ____
@@ -26,9 +26,6 @@ namespace boba
 template <size_t dimension, ::boba::execution_space space, typename _data_t>
 struct TensorTrain
 {
-  static_assert(dimension > 0 || space == execution_space::CPU,
-    "Runtime-order tensor trains only support CPU execution");
-
   // -------------------------------------------------------------------------------------
   // Typedefs
   // -------------------------------------------------------------------------------------

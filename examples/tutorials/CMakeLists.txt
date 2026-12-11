@@ -3,7 +3,8 @@
 
 
 FILE(GLOB boba_tutorials tutorial_*.cpp)
-if(BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
+# Runtime-order tensor trains are verified on CPU and CUDA; HIP is untested.
+if(BOBA_ENABLE_HIP)
   filter_regex(EXCLUDE "tutorial_3_runtime_tensor_trains" boba_tutorials ${boba_tutorials})
 endif()
 foreach(tutorial ${boba_tutorials})
