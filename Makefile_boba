@@ -3,6 +3,50 @@
 
 HOSTNAME=$(shell hostname)
 
+# LANL Darwin: cn* compute nodes, darwin-fe* front ends and grace* nodes, x86_64 and aarch64, CPU, NVIDIA and
+# AMD partitions alike. The backend is still chosen by BOBA_CUDA / BOBA_HIP; this block sets the site toolchain
+# for the node's CPU architecture and OS. aarch64 builds get their own TPL and binary names (DARWIN_SUFFIX,
+# e.g. _cpu_el8_aarch64), since the home directory is shared with the x86_64 nodes. The same names are
+# used by boba_builder.py and ci.py (scripts/util/machines.py: darwin_arch).
+IS_DARWIN := $(and $(filter cn% darwin-fe% grace%,${HOSTNAME}),$(wildcard /projects/darwin-nv))
+ifneq ($(IS_DARWIN),)
+	# CUDA 12.8: the newest Darwin CUDA that still ships NVTX2, which Caliper's CUPTI service needs
+	ifeq ($(shell uname -m),aarch64)
+		DARWIN_EL := $(if $(findstring el9,$(shell uname -r)),el9,el8)
+		DARWIN_SUFFIX := _${DARWIN_EL}_aarch64
+		ifeq (${DARWIN_EL},el9) # shared-grace-grace, shared-grace-hopper
+			DARWIN_GCC_HOME=/projects/opt/rhel9/aarch64/gcc/13.2.0
+			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel9/aarch64/packages/cuda/12.8.1
+		else # arm, arm-ampere, arm-b1, arm-gpu, shared-devkit-40g
+			DARWIN_GCC_HOME=/projects/opt/rhel8/aarch64/gcc/13.1.0
+			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/aarch64/packages/cuda/12.8.1
+		endif
+	else
+		DARWIN_SUFFIX :=
+		DARWIN_GCC_HOME=/vast/projects/darwin_contrib/spack-builds/2026-04-14/darwin/rhel8/x86_64/gcc/14.3.0-gcc_13.2.0
+		DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/x86_64/packages/cuda/12.8.0
+		# ROCm 7.2.4: classic /opt/rocm-<version> layout; it has kernels for gfx908 and gfx90a, not gfx906
+		DARWIN_ROCM_HOME=/opt/rocm-7.2.4
+	endif
+	# Refuse to build for the GPUs of this node that the Darwin builds cannot run on (cross-builds on other
+	# nodes are unaffected): the MI50 nodes (gfx906, amd-rome-gpu) and NVIDIA below compute capability 7.0.
+	ifdef BOBA_HIP
+		ifneq (${DARWIN_SUFFIX},)
+			$(error Darwin: HIP is not supported on aarch64 nodes)
+		endif
+		DARWIN_GFX := $(shell cat /sys/class/kfd/kfd/topology/nodes/*/properties 2>/dev/null | awk '$$1 == "gfx_target_version" && $$2 > 0 {print $$2}' | sort -u)
+		ifneq ($(filter-out 90008 90010,${DARWIN_GFX}),)
+			$(error Darwin: this node's AMD GPU (gfx_target_version $(filter-out 90008 90010,${DARWIN_GFX}); 90006 is the MI50 of amd-rome-gpu) is not supported; use an MI100 or MI250 node)
+		endif
+	endif
+	ifdef BOBA_CUDA
+		DARWIN_OLD_CC := $(if $(wildcard /dev/nvidiactl),$(shell nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | awk '$$1 < 7.0' | sort -u))
+		ifneq (${DARWIN_OLD_CC},)
+			$(error Darwin: NVIDIA GPUs with compute capability ${DARWIN_OLD_CC} are not supported (the CUDA build needs >= 7.0))
+		endif
+	endif
+endif
+
 ifndef BOBA_TPL_INSTALL_DIR
 	BOBA_TPL_INSTALL_DIR = ${BOBA_TOP_DIR}/install
 endif
@@ -25,6 +69,13 @@ BOBA_ENABLE_MPI=1
 endif
 
 CXX = g++
+
+ifneq ($(IS_DARWIN),) # LANL Darwin: the system g++ (8.5) lacks C++20
+CXX=${DARWIN_GCC_HOME}/bin/g++
+ifdef BOBA_CPU
+LINKFLAGS := ${LINKFLAGS} -Wl,-rpath,${DARWIN_GCC_HOME}/lib64
+endif
+endif
 
 IS_DANE := $(findstring dane, ${HOSTNAME})
 
@@ -218,15 +269,15 @@ CXXFLAGS := ${CXXFLAGS} ${OPT} -Wno-unknown-pragmas
 ######################################################
 
 ifdef BOBA_CPU
-NAME_FLAG := ${NAME_FLAG}_cpu
-RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cpu
-CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cpu
-FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cpu
-UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cpu
-CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_cpu
-EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cpu
-HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cpu
-KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cpu
+NAME_FLAG := ${NAME_FLAG}_cpu${DARWIN_SUFFIX}
+RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cpu${DARWIN_SUFFIX}
+CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cpu${DARWIN_SUFFIX}
+FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cpu${DARWIN_SUFFIX}
+UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cpu${DARWIN_SUFFIX}
+CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_cpu${DARWIN_SUFFIX}
+EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cpu${DARWIN_SUFFIX}
+HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cpu${DARWIN_SUFFIX}
+KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cpu${DARWIN_SUFFIX}
 CXX_DEFINES := ${CXX_DEFINES} -DBOBA_CPU
 endif
 
@@ -257,15 +308,15 @@ ifneq ($(IS_MATRIX)$(IS_VENADITO),)
 	EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cuda_h100
 	HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cuda_h100
 else
-	NAME_FLAG := ${NAME_FLAG}_cuda
-	KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cuda
-	RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cuda
-	CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cuda
-	FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cuda
-	UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cuda
-	CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_cuda
-	EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cuda
-	HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cuda
+	NAME_FLAG := ${NAME_FLAG}_cuda${DARWIN_SUFFIX}
+	KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cuda${DARWIN_SUFFIX}
+	RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cuda${DARWIN_SUFFIX}
+	CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cuda${DARWIN_SUFFIX}
+	FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cuda${DARWIN_SUFFIX}
+	UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cuda${DARWIN_SUFFIX}
+	CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_cuda${DARWIN_SUFFIX}
+	EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cuda${DARWIN_SUFFIX}
+	HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cuda${DARWIN_SUFFIX}
 endif
 
 ifeq ($(IS_MATRIX), matrix) # LC H100s
@@ -281,12 +332,8 @@ endif
 ifeq ($(HOSTNAME), dev-amd24-h200) # MSU h200s
 	COMP_ARCH=sm_90
 endif
-IS_DARWIN := $(and $(filter cn% darwin-fe%,${HOSTNAME}),$(wildcard /projects/darwin-nv))
 ifneq ($(IS_DARWIN),) # LANL Darwin V100s
 	COMP_ARCH=sm_70
-	# CUDA 12.8: the newest Darwin module that still ships NVTX2, which Caliper's CUPTI service needs
-	DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/x86_64/packages/cuda/12.8.0
-	DARWIN_GCC_HOME=/vast/projects/darwin_contrib/spack-builds/2026-04-14/darwin/rhel8/x86_64/gcc/14.3.0-gcc_13.2.0
 	CUDA_COMPILER=${DARWIN_CUDA_HOME}/bin/nvcc -ccbin ${DARWIN_GCC_HOME}/bin/g++
 endif
 
@@ -397,12 +444,25 @@ CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_hip
 EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_hip
 HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_hip
 COMP_ARCH=gfx942
+HIP_INSTALL_DIR=/usr/tce/packages/rocmcc/rocmcc-7.0.0-magic
+ifneq ($(IS_DARWIN),) # LANL Darwin: MI100 (gfx908) and MI250 (gfx90a) in one binary
+COMP_ARCH=gfx908 gfx90a
+HIP_INSTALL_DIR=${DARWIN_ROCM_HOME}
+# hipTensor has no gfx908 (MI100) support (HIPTENSOR_STATUS_ARCH_MISMATCH), so it is off by default for a binary
+# that runs on both; BOBA_HIPTENSOR=1 turns it on for MI250-only use
+BOBA_HIPTENSOR ?= 0
+# ROCm's clang would use the system gcc 8.5 headers (no C++20 <concepts>): use gcc 14.3's, and its libstdc++
+CXXFLAGS := ${CXXFLAGS} --gcc-toolchain=${DARWIN_GCC_HOME}
+LINKFLAGS := ${LINKFLAGS} --gcc-toolchain=${DARWIN_GCC_HOME} -Wl,-rpath,${DARWIN_GCC_HOME}/lib64
+LINKFLAGS := ${LINKFLAGS} -L${HIP_INSTALL_DIR}/lib -Wl,-rpath,${HIP_INSTALL_DIR}/lib
+endif
+HIP_OFFLOAD_ARCH := $(foreach arch,${COMP_ARCH},--offload-arch=${arch})
 
-ROCM_COMPILER=/usr/tce/packages/rocmcc/rocmcc-7.0.0-magic/bin/hipcc
+ROCM_COMPILER=${HIP_INSTALL_DIR}/bin/hipcc
 CXX=${ROCM_COMPILER}
 CXX_DEFINES := ${CXX_DEFINES} -DBOBA_HIP -DBOBA_HIP_LIBS
-LINKFLAGS := ${LINKFLAGS} -std=c++20 -fgpu-rdc --offload-arch=${COMP_ARCH} -munsafe-fp-atomics
-CXXFLAGS := ${CXXFLAGS} -std=c++20 -fgpu-rdc --offload-arch=${COMP_ARCH} -munsafe-fp-atomics
+LINKFLAGS := ${LINKFLAGS} -std=c++20 -fgpu-rdc ${HIP_OFFLOAD_ARCH} -munsafe-fp-atomics
+CXXFLAGS := ${CXXFLAGS} -std=c++20 -fgpu-rdc ${HIP_OFFLOAD_ARCH} -munsafe-fp-atomics
 
 ifdef BOBA_DEBUG
 	LINKFLAGS := ${LINKFLAGS} -Og -g -ggdb
@@ -413,7 +473,6 @@ else
 endif
 
 ROCM_LIBS = -lhipsolver -lrocblas -lrocsolver -lhipblas -lhipsparse -lhipfft -lroctracer64 -lroctx64
-HIP_INSTALL_DIR=/usr/tce/packages/rocmcc/rocmcc-7.0.0-magic
 # Set the default to 1 only if BOBA_HIPTENSOR was not already set.
 BOBA_HIPTENSOR ?= 1
 ifeq ($(BOBA_HIPTENSOR),1)

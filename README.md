@@ -165,3 +165,25 @@ make clean && make test_boba_tensor_train BOBA_HIP=1
 ```
 ./test_boba_tensor_train_hip.out
 ```
+
+## LANL Darwin
+
+Darwin's partitions mix CPU, NVIDIA and AMD nodes on x86_64 and aarch64. `./boba_builder.py` and `ci.py` pick the variant of the node they run on; `make` takes the backend from `BOBA_CUDA=1` / `BOBA_HIP=1` as everywhere, and the toolchain from the node. The builder needs Python >= 3.7: on RHEL 8 nodes the default `python3` is 3.6, use e.g. `/usr/bin/python3.11`.
+
+| Nodes (partitions) | Variant | Make flag |
+|---|---|---|
+| x86_64 CPU (`general`, `skylake-*`, `amd-rome`, ...) | `cpu` | |
+| x86_64 NVIDIA, compute capability >= 7.0 (`volta-x86`, `shared-gpu`, `shared-gpu-ampere`, ...) | `cuda` | `BOBA_CUDA=1` |
+| x86_64 AMD MI100 / MI250 (`shared-gpu-amd-mi100`, `shared-gpu-amd-mi250`) | `hip` | `BOBA_HIP=1` |
+| aarch64 RHEL 8 CPU (`arm`, `arm-ampere`, `arm-b1`) | `cpu_el8_aarch64` | |
+| aarch64 RHEL 8 NVIDIA (`arm-gpu`, `shared-devkit-40g`) | `cuda_el8_aarch64` | `BOBA_CUDA=1` |
+| aarch64 RHEL 9 Grace (`shared-grace-grace`) | `cpu_el9_aarch64` | |
+| aarch64 RHEL 9 Grace Hopper (`shared-grace-hopper`) | `cuda_el9_aarch64` | `BOBA_CUDA=1` |
+
+TPLs are installed as `install/<tpl>_<variant>` and binaries named `<name>_<variant>.out`, so the aarch64 builds do not collide with the x86_64 ones in the shared home directory. The CUDA builds target `sm_70` (which also runs on newer GPUs), the HIP build `gfx908` and `gfx90a` in one binary. hipTensor is off by default on Darwin, since it does not support the MI100 (gfx908); add `BOBA_HIPTENSOR=1` for a build that only runs on the MI250.
+
+Not supported, with an error from the builder, `ci.py` and `make`: the MI50 nodes of `amd-rome-gpu` (gfx906; ROCm 7.2.4 has no kernels for it) and NVIDIA GPUs below compute capability 7.0 (the P100 and GTX 1080 Ti nodes of `shared-gpu`). Set `BOBA_DARWIN_ARCH=cpu|cuda|hip` to override the backend detection, e.g. to build a GPU variant on a CPU node of the same CPU architecture:
+```
+BOBA_DARWIN_ARCH=cuda /usr/bin/python3.11 ./boba_builder.py
+make test_boba_tensor_train BOBA_CUDA=1
+```

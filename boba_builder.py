@@ -213,10 +213,14 @@ if machine in ['macbook', 'linux']:
     # recipe = f'{boba_dir}/recipes/boba_build_macbook_metal.json'
 
 #
-# LANL Darwin V100
+# LANL Darwin: one recipe per node variant (see machines.darwin_arch): x86_64 'cpu', 'cuda' (V100 recipe),
+# 'hip'; aarch64 '<backend>_el8_aarch64' / '<backend>_el9_aarch64'
 #
 if machine in ['darwin']:
-    recipe = f'{boba_dir}/recipes/boba_build_darwin_v100.json'
+    if arch == 'cuda':
+        recipe = f'{boba_dir}/recipes/boba_build_darwin_v100.json'
+    else:
+        recipe = f'{boba_dir}/recipes/boba_build_darwin_{arch}.json'
 
 #
 # MSU ICER H200

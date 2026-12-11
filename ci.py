@@ -76,14 +76,13 @@ selected_tests = {test for test in args.tests.replace(",", " ").split() if test}
 _, _, space = get_machine()
 
 def get_name_flags(space):
-  if 'cpu' in space:
-    return '_cpu'
-  if 'cuda_h100' in space:
-    return '_cuda_h100'
-  if 'cuda' in space:
-    return '_cuda'
-  if 'hip' in space:
-    return '_hip'
+  """Binary name suffix of the Makefile build for `space`: '_<space>'.
+
+  `space` is a backend (cpu, cuda, cuda_h100, hip), optionally followed by a node variant, e.g. the Darwin
+  aarch64 builds 'cpu_el8_aarch64' and 'cuda_el9_aarch64' (see machines.darwin_arch).
+  """
+  if re.fullmatch(r'(cpu|cuda|cuda_h100|hip)(_[a-z0-9]+)*', space):
+    return '_' + space
   print('unsupported space! ' + space, flush=True)
   sys.exit(1)
 
@@ -137,6 +136,8 @@ def should_skip(skip_value):
     return False
 
   active_tags = {space}
+  if "cpu" in space:
+    active_tags.add("cpu")
   if "cuda" in space:
     active_tags.add("cuda")
   if "hip" in space:

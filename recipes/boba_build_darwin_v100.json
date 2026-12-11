@@ -197,5 +197,5 @@
       }
     }
   },
-  "cmake_path": "/vast/home/stevenw/cmake-3.31.6-linux-x86_64/bin/cmake"
+  "cmake_path": "/projects/opt/rhel8/x86_64/cmake/3.29.2/bin/cmake"
 }
