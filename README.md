@@ -180,10 +180,11 @@ Darwin's partitions mix CPU, NVIDIA and AMD nodes on x86_64 and aarch64. `./boba
 | aarch64 RHEL 9 Grace (`shared-grace-grace`) | `cpu_el9_aarch64` | |
 | aarch64 RHEL 9 Grace Hopper (`shared-grace-hopper`) | `cuda_el9_aarch64` | `BOBA_CUDA=1` |
 
-TPLs are installed as `install/<tpl>_<variant>` and binaries named `<name>_<variant>.out`, so the aarch64 builds do not collide with the x86_64 ones in the shared home directory. The CUDA builds target `sm_70` (which also runs on newer GPUs), the HIP build `gfx908` and `gfx90a` in one binary. hipTensor is off by default on Darwin, since it does not support the MI100 (gfx908); add `BOBA_HIPTENSOR=1` for a build that only runs on the MI250.
+TPLs are installed as `install/<tpl>_<variant>` and binaries named `<name>_<variant>.out`, so the aarch64 builds do not collide with the x86_64 ones in the shared home directory. The CUDA builds use CUDA 12.6 (as BoBa's H100 CI; on x86_64 with gcc 13.2 as host compiler, since CUDA 12.6 supports gcc <= 13) and target `sm_70` (which also runs on newer GPUs); the HIP build targets `gfx908` and `gfx90a` in one binary. The MI100 and MI250 are not covered by BoBa's CI (MI300A), and the HIP builds warn about the regression tests known to fail on them. hipTensor is off by default on Darwin, since it does not support the MI100 (gfx908); add `BOBA_HIPTENSOR=1` for a build that only runs on the MI250.
 
 Not supported, with an error from the builder, `ci.py` and `make`: the MI50 nodes of `amd-rome-gpu` (gfx906; ROCm 7.2.4 has no kernels for it) and NVIDIA GPUs below compute capability 7.0 (the P100 and GTX 1080 Ti nodes of `shared-gpu`). Set `BOBA_DARWIN_ARCH=cpu|cuda|hip` to override the backend detection, e.g. to build a GPU variant on a CPU node of the same CPU architecture:
 ```
 BOBA_DARWIN_ARCH=cuda /usr/bin/python3.11 ./boba_builder.py
 make test_boba_tensor_train BOBA_CUDA=1
 ```
+`make` does not track the toolchain: after a CUDA, ROCm or compiler change, rebuild the TPLs and run `make clean` before building again.

@@ -10,21 +10,25 @@ HOSTNAME=$(shell hostname)
 # used by boba_builder.py and ci.py (scripts/util/machines.py: darwin_arch).
 IS_DARWIN := $(and $(filter cn% darwin-fe% grace%,${HOSTNAME}),$(wildcard /projects/darwin-nv))
 ifneq ($(IS_DARWIN),)
-	# CUDA 12.8: the newest Darwin CUDA that still ships NVTX2, which Caliper's CUPTI service needs
+	# CUDA 12.6, as on BoBa's H100 CI: CUDA 12.8's nvcc rejects some BoBa sources (e.g. test_simplicial_multiindexer).
+	# It ships NVTX2, which Caliper's CUPTI service needs. DARWIN_CUDA_GCC_HOME is nvcc's host compiler: CUDA 12.6
+	# supports gcc <= 13, so on x86_64 it is gcc 13.2 while the CPU and HIP builds use gcc 14.3.
 	ifeq ($(shell uname -m),aarch64)
 		DARWIN_EL := $(if $(findstring el9,$(shell uname -r)),el9,el8)
 		DARWIN_SUFFIX := _${DARWIN_EL}_aarch64
 		ifeq (${DARWIN_EL},el9) # shared-grace-grace, shared-grace-hopper
 			DARWIN_GCC_HOME=/projects/opt/rhel9/aarch64/gcc/13.2.0
-			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel9/aarch64/packages/cuda/12.8.1
+			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel9/aarch64/packages/cuda/12.6.0
 		else # arm, arm-ampere, arm-b1, arm-gpu, shared-devkit-40g
 			DARWIN_GCC_HOME=/projects/opt/rhel8/aarch64/gcc/13.1.0
-			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/aarch64/packages/cuda/12.8.1
+			DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/aarch64/packages/cuda/12.6.3
 		endif
+		DARWIN_CUDA_GCC_HOME=${DARWIN_GCC_HOME}
 	else
 		DARWIN_SUFFIX :=
 		DARWIN_GCC_HOME=/vast/projects/darwin_contrib/spack-builds/2026-04-14/darwin/rhel8/x86_64/gcc/14.3.0-gcc_13.2.0
-		DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/x86_64/packages/cuda/12.8.0
+		DARWIN_CUDA_HOME=/projects/darwin-nv/rhel8/x86_64/packages/cuda/12.6.3
+		DARWIN_CUDA_GCC_HOME=/projects/opt/rhel8/x86_64/gcc/13.2.0
 		# ROCm 7.2.4: classic /opt/rocm-<version> layout; it has kernels for gfx908 and gfx90a, not gfx906
 		DARWIN_ROCM_HOME=/opt/rocm-7.2.4
 	endif
@@ -334,7 +338,7 @@ ifeq ($(HOSTNAME), dev-amd24-h200) # MSU h200s
 endif
 ifneq ($(IS_DARWIN),) # LANL Darwin V100s
 	COMP_ARCH=sm_70
-	CUDA_COMPILER=${DARWIN_CUDA_HOME}/bin/nvcc -ccbin ${DARWIN_GCC_HOME}/bin/g++
+	CUDA_COMPILER=${DARWIN_CUDA_HOME}/bin/nvcc -ccbin ${DARWIN_CUDA_GCC_HOME}/bin/g++
 endif
 
 ifeq ($(IS_MATRIX), matrix) # CZ H100s, matrix
@@ -378,7 +382,7 @@ CXXFLAGS := ${CXXFLAGS} --diag-suppress=20011   #warnings caused by eigen
 endif
 ifneq ($(IS_DARWIN),) # LANL Darwin V100s
 LINKFLAGS := ${LINKFLAGS} -Xlinker -rpath=${DARWIN_CUDA_HOME}/lib64
-LINKFLAGS := ${LINKFLAGS} -Xlinker -rpath=${DARWIN_GCC_HOME}/lib64
+LINKFLAGS := ${LINKFLAGS} -Xlinker -rpath=${DARWIN_CUDA_GCC_HOME}/lib64
 CXXFLAGS := ${CXXFLAGS} --diag-suppress=20014   #warnings caused by eigen
 CXXFLAGS := ${CXXFLAGS} --diag-suppress=20011   #warnings caused by eigen
 endif
@@ -446,6 +450,8 @@ HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_hip
 COMP_ARCH=gfx942
 HIP_INSTALL_DIR=/usr/tce/packages/rocmcc/rocmcc-7.0.0-magic
 ifneq ($(IS_DARWIN),) # LANL Darwin: MI100 (gfx908) and MI250 (gfx90a) in one binary
+# BoBa's HIP CI runs on MI300A (gfx942); keep in sync with DARWIN_HIP_WARNING in scripts/util/machines.py
+$(warning Darwin: MI100 (gfx908) and MI250 (gfx90a) are not covered by BoBa's CI (MI300A). Known failures on them: test_reductions (device reductions), test_sum_and_round (QuantizedTensorTrain rank bound), test_amen_block sparse direct solve (hipSOLVER getrf))
 COMP_ARCH=gfx908 gfx90a
 HIP_INSTALL_DIR=${DARWIN_ROCM_HOME}
 # hipTensor has no gfx908 (MI100) support (HIPTENSOR_STATUS_ARCH_MISMATCH), so it is off by default for a binary

@@ -4,12 +4,18 @@ import os
 import platform
 import glob
 import subprocess
+import sys
 
 # AMD gfx targets supported on Darwin (ROCm 7.2.4 ships no gfx906 kernels, so the MI50 nodes are not)
 DARWIN_AMD_TARGETS = {90008: 'gfx908',   # MI100, shared-gpu-amd-mi100
                       90010: 'gfx90a'}   # MI250, shared-gpu-amd-mi250
 DARWIN_AMD_UNSUPPORTED = {90006: 'gfx906 (MI50, partition amd-rome-gpu)'}
 DARWIN_MIN_CUDA_CC = 7.0  # the Darwin CUDA builds target sm_70 (P100 and GTX 1080 Ti are below)
+# BoBa's HIP CI runs on MI300A (gfx942); on Darwin's MI100/MI250 these regression tests fail (keep in sync with
+# the warning in Makefile_boba)
+DARWIN_HIP_WARNING = ("Warning: Darwin's MI100 (gfx908) and MI250 (gfx90a) are not covered by BoBa's CI (MI300A). "
+                      "Known failures on them: test_reductions (device reductions), test_sum_and_round "
+                      "(QuantizedTensorTrain rank bound), test_amen_block sparse direct solve (hipSOLVER getrf).")
 
 def is_darwin(machine):
     """True on LANL Darwin: cn* compute nodes, darwin-fe* front ends and the grace* nodes."""
@@ -53,7 +59,7 @@ def darwin_arch():
     node, or a CPU build on an unsupported GPU node). Exits with an error on GPUs the Darwin builds do not
     support (the MI50 nodes, NVIDIA compute capability below 7.0) and for HIP on aarch64.
     """
-    backend = os.environ.get("BOBA_DARWIN_ARCH")
+    backend = os.environ.get("BOBA_DARWIN_ARCH") or None  # empty means unset
     if backend is not None:
         if backend not in ('cpu', 'cuda', 'hip'):
             raise SystemExit(f"BOBA_DARWIN_ARCH must be 'cpu', 'cuda' or 'hip', not '{backend}'")
@@ -74,9 +80,11 @@ def darwin_arch():
     else:
         backend = 'cpu'
 
-    if platform.machine() == 'aarch64':
-        if backend == 'hip':
+    if backend == 'hip':
+        if platform.machine() == 'aarch64':
             raise SystemExit("Darwin: HIP is not supported on aarch64 nodes.")
+        print(DARWIN_HIP_WARNING, file=sys.stderr)
+    if platform.machine() == 'aarch64':
         release = 'el9' if 'el9' in platform.release() else 'el8'
         return f'{backend}_{release}_aarch64'
     return backend
