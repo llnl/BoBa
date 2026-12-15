@@ -3334,7 +3334,7 @@ private:
     checkpoint();
     // Then contract the right environment to finish the local operator tensor.
     auto phi1A1phi2 = ::boba::tensor_contraction<1>(
-      {"rx", "rx_", "row", "col", "rap1"}, phi1A1, {"rxp1", "rap1", "rxp1_"}, phia_ip1, {"rx", "rx_", "row", "col", "rxp1", "rxp1_"});
+      {"rx", "rx_", "row", "col", "rap1"}, phi1A1, {"rxp1_", "rap1", "rxp1"}, phia_ip1, {"rx", "rx_", "row", "col", "rxp1", "rxp1_"});
 
     return phi1A1phi2;
   }
