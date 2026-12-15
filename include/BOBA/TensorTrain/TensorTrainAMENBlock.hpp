@@ -1782,8 +1782,9 @@ private:
    *
    * \param[in] phia_i Left environment tensor.
    * \param[in] A_core Local operator core.
-   * \param[in] phia_ip1 Right environment tensor.
-   * \return Local operator tensor before reshaping to a matrix.
+   * \param[in] phia_ip1 Right environment in (right-in,operator-rank,right-out) order.
+   * \return Local tensor in (left-out,left-in,row,col,right-out,right-in) order,
+   * consistent with bfun3 and the coupled bfun3_matrix assembly.
    */
   template <execution_space space, typename core_t>
   Tensor<6, space, data_t> project_operator_A(
@@ -1807,7 +1808,7 @@ private:
       checkpoint();
       // Then contract the right environment to finish the local operator tensor.
       auto phi1A1phi2 = ::boba::tensor_contraction<1>(
-        {'J', 'K', 'I', 'A', 'H'}, phi1A1, {'M', 'H', 'N'}, phia_ip1, {'J', 'K', 'I', 'A', 'M', 'N'});
+        {'J', 'K', 'I', 'A', 'H'}, phi1A1, {'N', 'H', 'M'}, phia_ip1, {'J', 'K', 'I', 'A', 'M', 'N'});
 
       return phi1A1phi2;
     }

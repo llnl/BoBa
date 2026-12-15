@@ -651,6 +651,9 @@ struct TensorTrainAMEN
   }
 
 private:
+  /** @brief Project borrowed environments/core to (left-out,left-in,row,col,right-out,right-in).
+   * Right environments use (right-in,operator-rank,right-out), as in compute_next_Phi
+   * and bfun3 */
   template <execution_space space, typename tensor_4_t>
   Tensor<6, space, data_t> project_operator_A(
     const Tensor<3, space, data_t>& phia_i,
@@ -704,7 +707,7 @@ private:
     {
       auto Aphi2 = ::boba::tensor_contraction<1>(
         {'G', 'I', 'A', 'H'}, A_core,
-        {'M', 'H', 'N'}, phia_ip1,
+        {'N', 'H', 'M'}, phia_ip1,
         {'G', 'I', 'A', 'M', 'N'});
 
       checkpoint();
@@ -722,7 +725,7 @@ private:
     checkpoint();
     return ::boba::tensor_contraction<1>(
       {'J', 'K', 'I', 'A', 'H'}, phi1A1,
-      {'M', 'H', 'N'}, phia_ip1,
+      {'N', 'H', 'M'}, phia_ip1,
       {'J', 'K', 'I', 'A', 'M', 'N'});
   }
 
