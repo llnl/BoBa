@@ -93,11 +93,15 @@ tpls['eigen'] = {}
 tpls['Caliper'] = {}
 tpls['metal_cpp_compute'] = {}
 
+machine, system, arch = get_machine()
+
 for tpl in tpls.keys():
     tpls[tpl]['cmake'] = {}
     default_choice = 'On'
-    if tpl in ['metal_cpp_compute', 'kokkos']:
+    if tpl == 'metal_cpp_compute':
         default_choice = 'Off'
+    elif tpl == 'kokkos':
+        default_choice = 'On' if machine in ['matrix', 'tuolumne'] else 'Off'
     parser.add_argument(
         f'--{tpl}',
         choices=['On', 'Off'],
@@ -119,8 +123,6 @@ enable_openmp = args.openmp
 print(f"enable_openmp = {enable_openmp}")
 
 tpl_splash(f"Machine information")
-
-machine, system, arch = get_machine()
 
 # Assume this script is called from current_directory
 # We can deduce that the BoBa repo has the same path as this script file

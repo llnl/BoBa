@@ -30,6 +30,7 @@ python3  ../../../boba_builder.py \
   --EIGEN_DIR ${BOBA_TPL_FARM}/install/eigen_hip \
   --HDF5_DIR ${BOBA_TPL_FARM}/install/hdf5_hip \
   --boba \
+  --kokkos Off \
   --clone Off \
   --openmp Off \
   --examples Off \

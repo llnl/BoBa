@@ -38,6 +38,7 @@ python3  ../../../boba_builder.py \
   --CAMP_DIR ${BOBA_TPL_FARM}/install/camp_cpu \
   --HDF5_DIR ${BOBA_TPL_FARM}/install/hdf5_cpu \
   --boba \
+  --kokkos Off \
   --RAJA Off \
   --camp On \
   --openmp Off \

@@ -33,6 +33,7 @@ python3  ../../../boba_builder.py \
   --EIGEN_DIR ${BOBA_TPL_FARM}/install/eigen_cuda_h100 \
   --HDF5_DIR ${BOBA_TPL_FARM}/install/hdf5_cuda_h100 \
   --boba \
+  --kokkos Off \
   --clone Off \
   --openmp On \
   --examples Off \

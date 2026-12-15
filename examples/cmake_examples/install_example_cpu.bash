@@ -36,6 +36,7 @@ python3  ../../../boba_builder.py \
   --CALIPER_DIR ${BOBA_TPL_FARM}/install/Caliper_cpu \
   --HDF5_DIR ${BOBA_TPL_FARM}/install/hdf5_cpu \
   --boba \
+  --kokkos Off \
   --RAJA Off \
   --camp Off \
   --openmp Off \
