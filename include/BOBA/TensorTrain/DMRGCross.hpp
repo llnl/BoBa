@@ -16,7 +16,6 @@ namespace boba
  * format", 2011 International Workshop on Multidimensional (nD) Systems, 1-8. doi:10.1109/nDS.2011.6076873
  *
  * @tparam data_t Scalar value type.
- * @tparam index_t Index type.
  */
 template <typename data_t>
 struct DMRGCross
@@ -67,7 +66,7 @@ struct DMRGCross
   ::boba::Vector<host_space, index_t> select_indices(
     ::boba::Matrix<space, data_t>& a_matrix) const
   {
-    BOBA_CALI_OBJECT_MARK
+    BOBA_CALI_MARK
 
     if (submatrix_selection_type == SubmatrixSelectionType::DEIM)
     {
@@ -107,24 +106,24 @@ struct DMRGCross
     ::boba::TensorTrain<dimension, host_space, data_t> approximated_tt = tt_initial_guess;
 
     checkpoint();
-    auto mode_sizes = approximated_tt.sizes();
+    const auto mode_sizes = approximated_tt.sizes();
     auto tt_ranks = approximated_tt.ranks();
     size_t sweep_count = 1;
     checkpoint();
-    ::boba::Array<::boba::Matrix<space, data_t>, dimension + 1> transfer_matrices;
+    ::boba::Array<::boba::Matrix<host_space, data_t>, dimension + 1> transfer_matrices;
     transfer_matrices[0].resize({1, 1});
     transfer_matrices[0].fill_with(1);
     transfer_matrices[dimension].resize({1, 1});
     transfer_matrices[dimension].fill_with(1);
 
     checkpoint();
-    ::boba::Array<::boba::Matrix<space, index_t>, dimension + 1> interpolation_indices;
+    ::boba::Array<::boba::Matrix<host_space, index_t>, dimension + 1> interpolation_indices;
 
     checkpoint();
     interpolation_indices[dimension].resize({0, tt_ranks[dimension]});
     interpolation_indices[0].resize({tt_ranks[0], 0});
 
-    ::boba::Matrix<space, data_t> right_interface({1, 1});
+    ::boba::Matrix<host_space, data_t> right_interface({1, 1});
     right_interface.fill_with(1);
 
     checkpoint();
@@ -138,8 +137,8 @@ struct DMRGCross
 
       auto core_times_right_interface = core_matrix * right_interface;
       checkpoint();
-      core_matrix.resize({tt_ranks[core_id], mode_sizes[core_id] * tt_ranks[core_id + 1]});
-      core_matrix.reshape(core_times_right_interface);
+      core_matrix = std::move(core_times_right_interface);
+      core_matrix.reshape({tt_ranks[core_id], mode_sizes[core_id] * tt_ranks[core_id + 1]});
       checkpoint();
       core_matrix.transpose_in_place();
 
@@ -147,30 +146,28 @@ struct DMRGCross
       ::boba::QR<host_space, data_t> qr;
       qr(core_matrix);
 
-      core_matrix = qr.Q;
-      auto triangular_factor = qr.R;
-
       auto selected_indices = select_indices(qr.Q);
+      core_matrix = std::move(qr.Q);
+      auto triangular_factor = std::move(qr.R);
 
       checkpoint();
-      ::boba::Matrix<space, index_t> trailing_indices = interpolation_indices[core_id + 1];
+      const auto& trailing_indices = interpolation_indices[core_id + 1];
 
       auto next_rank = boba::min(mode_extent * tt_ranks[core_id + 1], tt_ranks[core_id]);
 
       checkpoint();
-      ::boba::Matrix<space, index_t> leading_indices({dimension - core_id, next_rank});
-      leading_indices.fill_with_zeros();
+      ::boba::Matrix<host_space, index_t> leading_indices({dimension - core_id, next_rank});
+      const ::boba::Multiindexer<2> unfolded_core_indices({tt_ranks[core_id + 1], mode_extent});
+      auto trailing_indices_view = trailing_indices.const_view();
+      auto leading_indices_view = leading_indices.view();
 
       checkpoint();
       for (size_t selected_column = 0; selected_column < next_rank; selected_column++)
       {
         index_t flattened_index = selected_indices({selected_column});
-        ::boba::Multiindexer<2> unfolded_core_indices({tt_ranks[core_id + 1], mode_extent});
         auto [right_rank_index, mode_index] = unfolded_core_indices.multiindex(flattened_index);
 
         checkpoint();
-        auto trailing_indices_view = trailing_indices.view();
-        auto leading_indices_view = leading_indices.view();
 
         ::boba::loop<host_space, 1>(leading_indices.rows(),
                                     [=] __boba_host_device__(index_t i)
@@ -188,17 +185,15 @@ struct DMRGCross
         });
       }
 
-      interpolation_indices[core_id] = leading_indices;
+      interpolation_indices[core_id] = std::move(leading_indices);
 
       right_interface = core_matrix.extract_rows(selected_indices);
 
       {
-        auto temp = right_backsolve(right_interface, core_matrix);
-        core_matrix = temp;
+        core_matrix = right_backsolve(right_interface, core_matrix);
       }
       {
-        auto temp = right_interface * triangular_factor;
-        right_interface = temp;
+        right_interface = right_interface * triangular_factor;
       }
       right_interface.transpose_in_place();
 
@@ -213,8 +208,7 @@ struct DMRGCross
       checkpoint();
       core_matrix.reshape({tt_ranks[core_id] * mode_sizes[core_id], tt_ranks[core_id + 1]});
       {
-        auto temp = core_matrix * transfer_matrices[core_id + 1];
-        core_matrix = temp;
+        core_matrix = core_matrix * transfer_matrices[core_id + 1];
       }
 
       checkpoint();
@@ -224,23 +218,19 @@ struct DMRGCross
       checkpoint();
       ::boba::QR<host_space, data_t> QR2;
       QR2(core_matrix);
-      triangular_factor = QR2.R;
-      transfer_matrices[core_id] = triangular_factor;
+      transfer_matrices[core_id] = std::move(QR2.R);
     }
 
     checkpoint();
 
     ::boba::Matrix<host_space, data_t> first_core_matrix({tt_ranks[0] * mode_sizes[0], tt_ranks[1]});
-    {
-      auto temp = approximated_tt.cores[0];
-      first_core_matrix.reshape(temp);
-    }
+    first_core_matrix.reshape(approximated_tt.cores[0]);
 
     checkpoint();
     {
       ::boba::Tensor<3, host_space, data_t> temp({tt_ranks[0], mode_sizes[0], tt_ranks[1]});
       temp.reshape(first_core_matrix * right_interface);
-      approximated_tt.cores[0] = temp;
+      approximated_tt.cores[0] = std::move(temp);
     }
 
     bool not_converged = true;
@@ -261,11 +251,12 @@ struct DMRGCross
         sweep_right = !sweep_right;
       }
 
+      BOBA_CALI_SWITCH("DMRGCross_sweep", "DMRGCross_sample");
       checkpoint();
-      auto left_core = approximated_tt.cores[core_id];
-      auto right_core = approximated_tt.cores[core_id + 1];
-      auto left_indices = interpolation_indices[core_id];
-      auto right_indices = interpolation_indices[core_id + 2];
+      const auto& left_core = approximated_tt.cores[core_id];
+      const auto& right_core = approximated_tt.cores[core_id + 1];
+      const auto& left_indices = interpolation_indices[core_id];
+      const auto& right_indices = interpolation_indices[core_id + 2];
 
       checkpoint();
       ::boba::Tensor<4, host_space, data_t> score_tensor({tt_ranks[core_id], mode_sizes[core_id], mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
@@ -276,32 +267,39 @@ struct DMRGCross
       ::boba::Matrix<host_space, data_t> score({tt_ranks[core_id], mode_sizes[core_id] * mode_sizes[core_id + 1] * tt_ranks[core_id + 2]});
       score.reshape(score_tensor);
 
-      score = transfer_matrices[core_id] * score;
+      if (core_id > 0)
+      {
+        score = transfer_matrices[core_id] * score;
+      }
       tt_ranks[core_id] = score.sizes(0);
 
       checkpoint();
       score.reshape({tt_ranks[core_id] * mode_sizes[core_id] * mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
       {
-        auto temp = score * transfer_matrices[core_id + 2];
-        score = temp;
+        if (core_id + 2 < dimension)
+        {
+          score = score * transfer_matrices[core_id + 2];
+        }
       }
       tt_ranks[core_id + 2] = score.sizes(1);
 
       score.reshape({tt_ranks[core_id] * mode_sizes[core_id], mode_sizes[core_id + 1] * tt_ranks[core_id + 2]});
 
+      BOBA_CALI_SWITCH("DMRGCross_sample", "DMRGCross_svd");
       ::boba::SVD<host_space, data_t> svd;
       svd.tolerance_relative = two_site_svd_tolerance_relative;
       svd.tolerance_absolute = two_site_svd_tolerance_absolute;
       svd(score);
-      auto u = svd.U;
-      auto s = svd.S;
-      auto v = svd.V;
+      auto u = std::move(svd.U);
+      const auto& s = svd.S;
+      auto v = std::move(svd.V);
       auto r = svd.significant_singular_values;
 
       // for compatibility with tt-toolbox
       u *= -1.0;
       v *= -1.0;
 
+      BOBA_CALI_SWITCH("DMRGCross_svd", "DMRGCross_enrichment");
       // Kick rank
       if (sweep_right)
       {
@@ -310,11 +308,7 @@ struct DMRGCross
         ::boba::apply_as_diagonal_right_in_place(s, v);
 
         ::boba::Matrix<host_space, data_t> ur({u.rows(), kickrank});
-        ur.fill_with_zeros();
-
-        ::boba::Matrix<host_space, data_t> random_enrichment({u.rows(), kickrank});
-        random_enrichment.fill_with_random(random_generator);
-        ur.reshape(random_enrichment);
+        ur.fill_with_random(random_generator);
 
         u = reorthogonalize(u, ur);
         const auto rank_added = u.cols() - r;
@@ -322,8 +316,7 @@ struct DMRGCross
         {
           ::boba::Matrix<host_space, data_t> vr({v.rows(), rank_added});
           vr.fill_with_zeros();
-          auto v_temp = concatenate_columns(v, vr);
-          v = v_temp;
+          v = concatenate_columns(v, vr);
         }
         r = r + rank_added;
       }
@@ -333,12 +326,7 @@ struct DMRGCross
         ::boba::apply_as_diagonal_right_in_place(s, u);
 
         ::boba::Matrix<host_space, data_t> vr({v.rows(), kickrank});
-        vr.fill_with_zeros();
-
-        ::boba::Matrix<host_space, data_t> random_enrichment({v.rows(), kickrank});
-        random_enrichment.fill_with_random(random_generator);
-
-        vr.reshape(random_enrichment);
+        vr.fill_with_random(random_generator);
         v = reorthogonalize(v, vr);
 
         const auto rank_added = v.cols() - r;
@@ -346,29 +334,35 @@ struct DMRGCross
         {
           ::boba::Matrix<host_space, data_t> ur({u.rows(), rank_added});
           ur.fill_with_zeros();
-          auto u_temp = concatenate_columns(u, ur);
-          u = u_temp;
+          u = concatenate_columns(u, ur);
         }
         r = r + rank_added;
       }
 
+      BOBA_CALI_SWITCH("DMRGCross_enrichment", "DMRGCross_convergence");
       v.transpose_in_place();
 
-      boba::Matrix<space, data_t> left_core_matrix({left_core.size() / tt_ranks[core_id + 1], tt_ranks[core_id + 1]});
+      boba::Matrix<host_space, data_t> left_core_matrix({left_core.sizes(0), left_core.sizes(1) * left_core.sizes(2)});
       left_core_matrix.reshape(left_core);
+      if (core_id > 0)
+      {
+        left_core_matrix = transfer_matrices[core_id] * left_core_matrix;
+      }
+      left_core_matrix.reshape({tt_ranks[core_id] * mode_sizes[core_id], tt_ranks[core_id + 1]});
 
-      boba::Matrix<space, data_t> right_core_matrix({tt_ranks[core_id + 1], right_core.size() / tt_ranks[core_id + 1]});
+      boba::Matrix<host_space, data_t> right_core_matrix({right_core.sizes(0) * right_core.sizes(1), right_core.sizes(2)});
       right_core_matrix.reshape(right_core);
+      if (core_id + 2 < dimension)
+      {
+        right_core_matrix = right_core_matrix * transfer_matrices[core_id + 2];
+      }
+      right_core_matrix.reshape({tt_ranks[core_id + 1], mode_sizes[core_id + 1] * tt_ranks[core_id + 2]});
 
       auto approximation = left_core_matrix * right_core_matrix;
-      approximation.reshape({tt_ranks[core_id], mode_sizes[core_id] * mode_sizes[core_id + 1] * tt_ranks[core_id + 2]});
-      approximation = transfer_matrices[core_id] * approximation;
-      approximation.reshape({tt_ranks[core_id] * mode_sizes[core_id] * mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
-      approximation = approximation * transfer_matrices[core_id + 2];
 
-      auto norm_diff = ::boba::norm_difference_frobenius(::boba::flatten(score), ::boba::flatten(approximation));
+      auto norm_diff = ::boba::norm_difference_frobenius(score, approximation);
       auto norm_score = ::boba::norm_frobenius(score);
-      auto local_relative_error = norm_diff / norm_score;
+      auto local_relative_error = norm_score > 0 ? norm_diff / norm_score : norm_diff;
       max_relative_error = ::boba::max(max_relative_error, local_relative_error);
 
       if (verbose)
@@ -379,12 +373,12 @@ struct DMRGCross
         boba_print(local_relative_error);
       }
 
+      BOBA_CALI_SWITCH("DMRGCross_convergence", "DMRGCross_interpolation");
       checkpoint();
       tt_ranks[core_id + 1] = r;
       u.reshape({tt_ranks[core_id], mode_sizes[core_id] * r});
       {
-        auto temp = backsolve(transfer_matrices[core_id], u);
-        u = temp;
+        u = backsolve(transfer_matrices[core_id], u);
       }
 
       checkpoint();
@@ -392,8 +386,7 @@ struct DMRGCross
       u.reshape({tt_ranks[core_id] * mode_sizes[core_id], tt_ranks[core_id + 1]});
 
       {
-        auto temp = right_backsolve(transfer_matrices[core_id + 2], v);
-        v = temp;
+        v = right_backsolve(transfer_matrices[core_id + 2], v);
       }
 
       checkpoint();
@@ -404,16 +397,15 @@ struct DMRGCross
         checkpoint();
         ::boba::QR<host_space, data_t> qr;
         qr(u);
-        u = qr.Q;
-        auto triangular_factor = qr.R;
+        u = std::move(qr.Q);
+        auto triangular_factor = std::move(qr.R);
         auto selected_indices = select_indices(u);
 
         checkpoint();
         right_interface = u.extract_rows(selected_indices);
 
         {
-          auto temp = right_backsolve(right_interface, u);
-          u = temp;
+          u = right_backsolve(right_interface, u);
         }
 
         checkpoint();
@@ -421,8 +413,7 @@ struct DMRGCross
         approximated_tt.cores[core_id].reshape(u);
 
         {
-          auto temp = right_interface * triangular_factor;
-          right_interface = temp;
+          right_interface = right_interface * triangular_factor;
         }
         v = right_interface * v;
 
@@ -438,21 +429,19 @@ struct DMRGCross
         updated_left_core_with_transfer.reshape({tt_ranks[core_id] * mode_sizes[core_id], tt_ranks[core_id + 1]});
 
         qr(updated_left_core_with_transfer);
-        triangular_factor = qr.R;
-        transfer_matrices[core_id + 1] = triangular_factor;
+        transfer_matrices[core_id + 1] = std::move(qr.R);
 
-        auto previous_indices = interpolation_indices[core_id];
+        const auto& previous_indices = interpolation_indices[core_id];
         ::boba::Matrix<host_space, index_t> updated_indices({tt_ranks[core_id + 1], core_id + 1});
-        updated_indices.fill_with_zeros();
+        const ::boba::Multiindexer<2> unfolded_core_indices({tt_ranks[core_id], mode_sizes[core_id]});
+        auto previous_indices_view = previous_indices.const_view();
+        auto updated_indices_view = updated_indices.view();
         for (size_t selected_row = 0; selected_row < tt_ranks[core_id + 1]; selected_row++)
         {
           auto flattened_index = selected_indices({selected_row});
-          ::boba::Multiindexer<2> unfolded_core_indices({tt_ranks[core_id], mode_sizes[core_id]});
           auto [left_rank_index, mode_index] = unfolded_core_indices.multiindex(flattened_index);
 
           checkpoint();
-          auto previous_indices_view = previous_indices.view();
-          auto updated_indices_view = updated_indices.view();
 
           ::boba::loop<host_space, 1>(updated_indices.cols(),
                                       [=] __boba_host_device__(index_t k)
@@ -472,7 +461,7 @@ struct DMRGCross
           });
         }
 
-        interpolation_indices[core_id + 1] = updated_indices;
+        interpolation_indices[core_id + 1] = std::move(updated_indices);
       }
       else
       {
@@ -482,31 +471,28 @@ struct DMRGCross
         v.transpose_in_place();
         ::boba::QR<host_space, data_t> qr;
         qr(v);
-        v = qr.Q;
-        auto triangular_factor = qr.R;
+        v = std::move(qr.Q);
+        auto triangular_factor = std::move(qr.R);
         auto selected_indices = select_indices(v);
 
         checkpoint();
         right_interface = v.extract_rows(selected_indices);
 
         {
-          auto temp = right_backsolve(right_interface, v);
-          v = temp;
+          v = right_backsolve(right_interface, v);
         }
 
         checkpoint();
-        ::boba::Tensor<3, space, data_t> reshaped_right_core({mode_sizes[core_id + 1], tt_ranks[core_id + 2], tt_ranks[core_id + 1]});
+        ::boba::Tensor<3, host_space, data_t> reshaped_right_core({mode_sizes[core_id + 1], tt_ranks[core_id + 2], tt_ranks[core_id + 1]});
         reshaped_right_core.reshape(v);
 
-        approximated_tt.cores[core_id + 1] = reshaped_right_core;
+        approximated_tt.cores[core_id + 1] = std::move(reshaped_right_core);
         ::boba::permute({'i', 'r', 'l'}, approximated_tt.cores[core_id + 1], {'l', 'i', 'r'});
 
         {
-          auto temp = right_interface * triangular_factor;
-          right_interface = temp;
+          right_interface = right_interface * triangular_factor;
           right_interface.transpose_in_place();
-          temp = u * right_interface;
-          u = temp;
+          u = u * right_interface;
         }
         approximated_tt.cores[core_id].resize({tt_ranks[core_id], mode_sizes[core_id], tt_ranks[core_id + 1]});
         approximated_tt.cores[core_id].reshape(u);
@@ -514,8 +500,7 @@ struct DMRGCross
         v.transpose_in_place();
         v.reshape({tt_ranks[core_id + 1] * mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
         {
-          auto temp = v * transfer_matrices[core_id + 2];
-          v = temp;
+          v = v * transfer_matrices[core_id + 2];
         }
 
         checkpoint();
@@ -523,23 +508,20 @@ struct DMRGCross
         v.transpose_in_place();
 
         qr(v);
-        triangular_factor = qr.R;
-
-        transfer_matrices[core_id + 1] = triangular_factor;
-        auto previous_indices = interpolation_indices[core_id + 2];
+        transfer_matrices[core_id + 1] = std::move(qr.R);
+        const auto& previous_indices = interpolation_indices[core_id + 2];
 
         ::boba::Matrix<host_space, index_t> updated_indices({dimension - core_id - 1, tt_ranks[core_id + 1]});
-        updated_indices.fill_with_zeros();
+        const ::boba::Multiindexer<2> unfolded_core_indices({mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
+        auto previous_indices_view = previous_indices.const_view();
+        auto updated_indices_view = updated_indices.view();
 
         for (size_t selected_row = 0; selected_row < tt_ranks[core_id + 1]; selected_row++)
         {
           auto flattened_index = selected_indices({selected_row});
-          ::boba::Multiindexer<2> unfolded_core_indices({mode_sizes[core_id + 1], tt_ranks[core_id + 2]});
           auto [mode_index, right_rank_index] = unfolded_core_indices.multiindex(flattened_index);
 
           checkpoint();
-          auto previous_indices_view = previous_indices.view();
-          auto updated_indices_view = updated_indices.view();
 
           ::boba::loop<host_space, 1>(updated_indices.rows(),
                                       [=] __boba_host_device__(index_t i)
@@ -557,11 +539,12 @@ struct DMRGCross
           });
         }
 
-        interpolation_indices[core_id + 1] = updated_indices;
+        interpolation_indices[core_id + 1] = std::move(updated_indices);
 
         checkpoint();
       }
 
+      BOBA_CALI_SWITCH("DMRGCross_interpolation", "DMRGCross_sweep");
       if constexpr (dimension == 2)
       {
         // The single two-site block is the entire target tensor.
@@ -643,7 +626,7 @@ struct DMRGCross
   ::boba::Matrix<host_space, data_t> reorthogonalize(const ::boba::Matrix<space, data_t>& u_in, ::boba::Matrix<space, data_t> const& uadd_in)
     const
   {
-    BOBA_CALI_OBJECT_MARK
+    BOBA_CALI_MARK
 
     if (uadd_in.cols() == 0)
     {
@@ -666,7 +649,7 @@ struct DMRGCross
       uadd = uadd_in;
     }
 
-    auto u = u_in;
+    const auto& u = u_in;
     auto projection_coefficients = u.transpose() * uadd;
 
     auto unew = uadd - u * projection_coefficients;
@@ -720,7 +703,6 @@ struct DMRGCross
     }
 
     auto u_temp = ::boba::concatenate_columns(u, unew);
-    u = u_temp;
 
     if (reorthogonalize_again)
     {
@@ -751,7 +733,7 @@ struct DMRGCross
   ::boba::Vector<host_space, index_t> maxvol2(::boba::Matrix<space, data_t>& a_in)
     const
   {
-    BOBA_CALI_OBJECT_MARK
+    BOBA_CALI_MARK
 
     auto row_count = a_in.rows();
     auto column_count = a_in.cols();

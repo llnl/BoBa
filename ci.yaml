@@ -580,6 +580,18 @@
   test_cross:
     test_cross:
       skip: [cuda, hip]
+    cross_reciprocal_maxvol:
+      inputs: "--benchmark -N 12 -R 1"
+      skip: [cuda, hip]
+    cross_reciprocal_deim:
+      inputs: "--benchmark --deim -N 12 -R 1"
+      skip: [cuda, hip]
+    cross_reciprocal_tt_input:
+      inputs: "--benchmark --tt-input -N 12 -R 1"
+      skip: [cuda, hip]
+    cross_reciprocal_without_enrichment:
+      inputs: "--benchmark -N 12 -R 1 --kickrank 0"
+      skip: [cuda, hip]
 
   test_preconditioner:
     test_preconditioned_gmres:

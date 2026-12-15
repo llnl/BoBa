@@ -124,6 +124,7 @@ This repo has two active build paths. Do not assume updating one is enough.
 ## General Development Conventions
 
 - Always use full braces for `if` and `for` statements, including one-line bodies.
+- Prefer `boba::TicToc` over direct `std::chrono` usage for timing code.
 - Prefer public `boba::loop` when a loop is compatible with device execution.
 - Never nest BoBa loops; use a single loop or ordinary nested loops where necessary.
 - Start with `examples/tutorials/tutorial_0_objects_loops.cpp` for loops and multiindexers, then see `examples/tutorials/tutorial_1_tensors.cpp` for tensors, matrices, vectors, and views used together. Views already provide `size()` and `multiindex()`; use those when iterating over a view instead of constructing a separate multiindexer.

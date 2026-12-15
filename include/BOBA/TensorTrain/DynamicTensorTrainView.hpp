@@ -197,7 +197,7 @@ struct DynamicTensorTrainView
 
   /**
    * \brief
-   * Unrolls a single value of the tensor train.
+   * Unrolls a single value of the tensor train using one temporary rank buffer.
    */
 
   __boba_host_device__
@@ -205,16 +205,29 @@ struct DynamicTensorTrainView
   unroll_value(const index_array& multiindex) const
   {
     checkpoint();
-    Array<Array<data_t, 1>, dimension> weights;
-    Array<Array<index_t, 1>, dimension> indices;
-    checkpoint();
-    for (size_t d = 0; d < dimension; d++)
+    const auto max_rank = boba::max(m_ranks);
+    Tensor<1, host_space, data_t> scratch({2 * max_rank});
+    auto current = scratch.data();
+    auto next = current + max_rank;
+    current[0] = data_t(1);
+    for (size_t d = 0; d < dimension; ++d)
     {
-      weights[d][0] = static_cast<index_t>(1.0);
-      indices[d][0] = multiindex[d];
+      const auto core_view = core_data[d];
+      for (size_t right = 0; right < m_ranks[d + 1]; ++right)
+      {
+        auto value = data_t(0);
+        const auto offset = core_view.index({0, multiindex[d], right});
+        for (size_t left = 0; left < m_ranks[d]; ++left)
+        {
+          value += current[left] * core_view(offset + left);
+        }
+        next[right] = value;
+      }
+      auto previous = current;
+      current = next;
+      next = previous;
     }
-    checkpoint();
-    return interpolation<1>(weights, indices);
+    return current[0];
   }
 
   /**
