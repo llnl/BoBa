@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include "common_ttm.hpp"
+#include <cfenv>
 
 /*
   Test tensor train specific solvers, such as AMeN and DMRG
@@ -426,6 +427,104 @@ void run_selected_dimension(
   }
 }
 
+/** @brief Build a rank-one coordinate tensor with four binary modes and a known scale. */
+boba::TensorTrain<4, host_space, double> make_amen_coordinate(size_t coordinate, double scale)
+{
+  boba::TensorTrain<4, host_space, double> tensor(boba::filled_array<4>(size_t(2)));
+  tensor.fill_with_zeros();
+  for (size_t d = 0; d < 4; d++)
+  {
+    tensor.cores[d].data()[coordinate] = 1.0;
+  }
+  tensor.cores[0] *= scale;
+  return tensor;
+}
+
+/**
+ * @brief Check a scalar AMEn identity solve, including core shapes and zero-norm arithmetic.
+ * @note The analytic solution is rhs; tiny nonzero RHSs use relative error, zero RHSs absolute error.
+ */
+template <typename operator_t>
+void check_amen_zero_norm_case(bool& check, const operator_t& identity,
+                              const boba::TensorTrain<4, host_space, double>& rhs,
+                              const boba::TensorTrain<4, host_space, double>& initial,
+                              const input& parameters, const char* label)
+{
+  boba_print(label);
+  boba::TensorTrainAMEN<double> solver;
+  configure_solver(solver, parameters);
+  solver.convergence_tolerance = 1.0e-9;
+  solver.solve3d_2ml_options.tolerance_relative = 1.0e-10;
+  solver.solve3d_2ml_options.tolerance_absolute = 0.0;
+  solver.kickrank = 2;
+  solver.max_allowed_ranks = 16;
+  std::mt19937 random(1729);
+  std::feclearexcept(FE_ALL_EXCEPT);
+  auto solution = solver.solve(identity, rhs, initial, random);
+  const int exceptions = std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+  pass_or_fail_bool(check, exceptions == 0);
+  pass_or_fail_bool(check, solution.sizes() == rhs.sizes());
+  bool finite_cores = true;
+  bool valid_cores = true;
+  for (size_t d = 0; d < 4; d++)
+  {
+    valid_cores = valid_cores && solution.cores[d].sizes(0) == solution.ranks(d) &&
+                  solution.cores[d].sizes(1) == rhs.sizes(d) &&
+                  solution.cores[d].sizes(2) == solution.ranks(d + 1);
+    for (size_t entry = 0; entry < solution.cores[d].size(); entry++)
+    {
+      finite_cores = finite_cores && std::isfinite(solution.cores[d].const_data()[entry]);
+    }
+  }
+  pass_or_fail_bool(check, valid_cores);
+  pass_or_fail_bool(check, finite_cores);
+  const double rhs_norm = boba::norm_frobenius(rhs);
+  auto residual = identity * solution;
+  residual -= rhs;
+  const double denominator = rhs_norm > 0.0 ? rhs_norm : 1.0;
+  const double physical_residual = boba::norm_frobenius(residual) / denominator;
+  const double solution_error = boba::norm_difference_frobenius(solution, rhs) / denominator;
+  // This well-conditioned identity problem should attain the requested 1e-9 tolerance.
+  pass_or_fail(check, physical_residual, 1.0e-9);
+  pass_or_fail(check, solution_error, 1.0e-9);
+}
+
+/** @brief Exercise zero and orthogonal projected RHSs and exactly satisfied local corrections. */
+template <typename operator_t>
+void run_amen_zero_norm_regressions(bool& check, const operator_t& identity, const input& parameters)
+{
+  auto zero = make_amen_coordinate(0, 0.0);
+  auto first = make_amen_coordinate(0, 1.0);
+  auto second = make_amen_coordinate(1, 1.0);
+  auto tiny = make_amen_coordinate(1, 1.0e-20);
+  check_amen_zero_norm_case(check, identity, zero, zero, parameters, "zero RHS / zero guess");
+  check_amen_zero_norm_case(check, identity, zero, first, parameters, "zero RHS / nonzero guess");
+  check_amen_zero_norm_case(check, identity, second, zero, parameters, "nonzero RHS / zero guess");
+  // The first projected RHS vanishes although the full RHS is nonzero.
+  check_amen_zero_norm_case(check, identity, second, first, parameters, "orthogonal projected RHS");
+  check_amen_zero_norm_case(check, identity, tiny, first, parameters, "tiny nonzero RHS");
+  check_amen_zero_norm_case(check, identity, second, second, parameters, "exact initial solution");
+
+  boba::Tensor<3, host_space, double> phi({1, 1, 1});
+  phi.fill_with(1.0);
+  boba::Tensor<3, host_space, double> initial({1, 2, 1});
+  initial.fill_with(1.0);
+  const auto rhs = boba::bfun3(phi, identity.cores[0], phi, initial);
+  boba::Solve3D2MLOptions<double> options;
+  options.method = 2;
+  for (double tolerance : {0.0, 1.0e-10})
+  {
+    // A zero correction must return the exact iterate without forming tol/0.
+    std::feclearexcept(FE_ALL_EXCEPT);
+    auto solution = boba::solve3d_2ml(phi, identity.cores[0], phi, rhs, tolerance, initial, options);
+    const int exceptions = std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+    pass_or_fail_bool(check, exceptions == 0);
+    const double error = boba::norm_difference_frobenius(solution, initial);
+    pass_or_fail(check, error, 1.0e-14);
+  }
+}
+
+/** @brief Run selected TT solver checks or the bounded analytic zero-norm regression suite. */
 int main(int argc, char* argv[])
 {
 
@@ -440,6 +539,7 @@ int main(int argc, char* argv[])
   size_t dimension = 0;
   size_t which = 1;
   bool sparse_solver = false;
+  bool amen_zero_norm_regressions = false;
   input parameters;
 
   ::boba::argparser args(argc, argv);
@@ -529,13 +629,36 @@ int main(int argc, char* argv[])
                              "--sparse_solver",
                              "Use the sparse tensor-train operator path.");
 
+  args.add_optional_argument(amen_zero_norm_regressions,
+                             "",
+                             "--amen_zero_norm_regressions",
+                             "Run bounded analytic AMEn zero-norm and projected-RHS regression cases.");
+
   args.parse_check();
 
-  run_selected_dimension<2>(check, parameters, dimension, which, sparse_solver);
-  run_selected_dimension<3>(check, parameters, dimension, which, sparse_solver);
-  run_selected_dimension<4>(check, parameters, dimension, which, sparse_solver);
-  run_selected_dimension<5>(check, parameters, dimension, which, sparse_solver);
-  run_selected_dimension<6>(check, parameters, dimension, which, sparse_solver);
+  if (amen_zero_norm_regressions)
+  {
+    const auto sizes = boba::filled_array<4>(size_t(2));
+    boba::TensorTrainMatrix<4, host_space, double> identity(sizes, sizes);
+    identity.set_to_identity_train();
+    if (sparse_solver)
+    {
+      auto sparse_identity = boba::from_dense(identity, 0.0);
+      run_amen_zero_norm_regressions(check, sparse_identity, parameters);
+    }
+    else
+    {
+      run_amen_zero_norm_regressions(check, identity, parameters);
+    }
+  }
+  else
+  {
+    run_selected_dimension<2>(check, parameters, dimension, which, sparse_solver);
+    run_selected_dimension<3>(check, parameters, dimension, which, sparse_solver);
+    run_selected_dimension<4>(check, parameters, dimension, which, sparse_solver);
+    run_selected_dimension<5>(check, parameters, dimension, which, sparse_solver);
+    run_selected_dimension<6>(check, parameters, dimension, which, sparse_solver);
+  }
 
   boba::finalize();
   return final_check(check);

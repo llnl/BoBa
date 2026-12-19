@@ -344,6 +344,7 @@ struct Solve3D2MLOptions
 /**
  * @brief An iterative solver routine that iteratively solves Phi1*A*Phi2*x = y
  * See https://github.com/oseledets/TT-Toolbox/blob/master/solve/solve3d_2ml.m
+ * @note An exactly satisfied projected system returns x0 before normalizing the correction residual.
  */
 
 template <::boba::execution_space space, typename data_t, typename tensor_4_t>
@@ -362,8 +363,12 @@ boba::Tensor<3, space, data_t> solve3d_2ml(
   auto dy = y - bfun3(Phi1, A, Phi2, x0);
 
   auto norm_dy = ::boba::norm_frobenius(dy);
-  auto real_tol = tol / norm_dy;
   auto x = x0;
+  if (norm_dy <= data_t(0))
+  {
+    return x;
+  }
+  auto real_tol = tol / norm_dy;
 
   if constexpr (not IsSparseCoreType<tensor_4_t>)
   {

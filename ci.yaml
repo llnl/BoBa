@@ -1578,6 +1578,17 @@
       skip: [hip]
 
   test_tt_solvers:
+    # Analytic identity systems cover zero/tiny and orthogonal projected RHSs,
+    # core sizes, physical residuals, and zero-correction divisions.
+    test_amen_zero_norm_direct:
+      inputs: "--amen_zero_norm_regressions --max_direct_solve_size -1"
+      skip: [cuda, hip]
+    test_amen_zero_norm_matrixfree:
+      inputs: "--amen_zero_norm_regressions --max_direct_solve_size 0 --solve3d_2ml_method 2"
+      skip: [cuda, hip]
+    test_amen_zero_norm_sparse_matrixfree:
+      inputs: "--amen_zero_norm_regressions --sparse_solver --max_direct_solve_size 0 --solve3d_2ml_method 2"
+      skip: [cuda, hip]
     test_sparse_operator_iterative:
       inputs: "--dimension 3 --sparse_solver --solve3d_2ml_method 2 --max_direct_solve_size -1"
       skip: [hip, cuda]

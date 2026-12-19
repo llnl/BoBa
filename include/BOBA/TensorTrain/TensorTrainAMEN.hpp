@@ -53,6 +53,8 @@ struct TensorTrainAMEN
    * @param tt_initial_guess Initial TT iterate.
    * @param[in,out] random_generator Generator used for residual enrichment.
    * @return The computed TT solution.
+   * @note A zero RHS returns a zero TT with the initial guess's mode sizes.
+   *       Zero projected RHSs use absolute residuals and a correctly sized zero site solution.
    */
   template <size_t dimension, execution_space space, typename tensor_train_operator_t, typename random_generator_t>
     requires(TensorTrainOperatorType<tensor_train_operator_t, dimension, space, data_t>)
@@ -68,6 +70,12 @@ struct TensorTrainAMEN
     boba_always_assert_equal(crA.rows(), crA.cols(), "To use AMEN with rectangular systems, first form the normal equations  A^TAx = A^Tb and solve that system instead.");
 
     auto crx = tt_initial_guess;
+    data_t norm_cry = ::boba::norm_frobenius(cry);
+    if (norm_cry <= data_t(0))
+    {
+      crx.fill_with_zeros();
+      return crx;
+    }
 
     checkpoint();
     ::boba::TensorTrain<dimension + 1, space, data_t> phia(::boba::filled_array<dimension + 1>(1_z));
@@ -107,11 +115,6 @@ struct TensorTrainAMEN
 
     checkpoint();
     data_t nrmsc = 1.0;
-    data_t norm_cry = ::boba::norm_frobenius(cry);
-    if(::boba::is_tiny(norm_cry))
-    {
-      norm_cry = 1.0;
-    }
     size_t rznew = 0;
 
     boba::Tensor<3, space, data_t> crznew_tensor;
@@ -253,6 +256,7 @@ struct TensorTrainAMEN
         auto rhs_flat = flatten(rhs_tensor);
 
         auto norm_rhs = ::boba::norm_frobenius(rhs_flat);
+        const auto residual_scale = norm_rhs > 0 ? norm_rhs : data_t(1);
 
         // We need slightly better accuracy for the solution, since otherwise
         // the truncation will catch the noise and report the full rank
@@ -260,7 +264,7 @@ struct TensorTrainAMEN
         checkpoint();
 
         data_t res_new, res_prev;
-        boba::Vector<space, data_t> sol;
+        boba::Vector<space, data_t> sol({crx.cores[i].size()});
         boba::Matrix<space, data_t> B;
         auto sol_prev = crx.cores[i];
 
@@ -275,7 +279,7 @@ struct TensorTrainAMEN
             {'J', 'K', 'n', 'C', 'M', 'N'}, phi1A1phi2, {'K', 'C', 'N'}, sol_prev, {'J', 'n', 'M'});
 
           res_prev = ::boba::norm_difference_frobenius(boba::flatten(Bsol_prev), rhs_flat);
-          res_prev /= norm_rhs;
+          res_prev /= residual_scale;
 
           boba::permute(
             {'J', 'K', 'n', 'C', 'M', 'N'},
@@ -287,10 +291,17 @@ struct TensorTrainAMEN
           B = reshape_to_matrix(phi1A1phi2, {B_rows, B_rows});
 
           checkpoint();
-          sol = backsolve(B, rhs_flat);
+          if (norm_rhs > 0)
+          {
+            sol = backsolve(B, rhs_flat);
+          }
+          else
+          {
+            sol.fill_with_zeros();
+          }
 
           res_new = ::boba::norm_difference_frobenius(B * sol, rhs_flat);
-          res_new /= norm_rhs;
+          res_new /= residual_scale;
         }
         else // Structured Solution
         {
@@ -298,15 +309,15 @@ struct TensorTrainAMEN
           auto bfun_sol_prev = bfun3(phia.cores[i], crA.cores[i], phia.cores[i + 1], sol_prev);
 
           checkpoint();
-          res_prev = norm_difference_frobenius(bfun_sol_prev, rhs_tensor) / norm_rhs;
+          res_prev = norm_difference_frobenius(bfun_sol_prev, rhs_tensor) / residual_scale;
 
-          if (not(is_tiny(norm_rhs)))
+          if (norm_rhs > 0)
           {
             checkpoint();
             auto sol_tensor = solve3d_2ml(phia.cores[i], crA.cores[i], phia.cores[i + 1], rhs_tensor, real_tol * norm_rhs, sol_prev, solve3d_2ml_options);
             sol = flatten(sol_tensor);
             auto bfun_sol = bfun3(phia.cores[i], crA.cores[i], phia.cores[i + 1], sol_tensor);
-            res_new = norm_difference_frobenius(bfun_sol, rhs_tensor) / norm_rhs;
+            res_new = norm_difference_frobenius(bfun_sol, rhs_tensor) / residual_scale;
           }
           else
           {
@@ -317,7 +328,7 @@ struct TensorTrainAMEN
           }
         }
 
-        if (((res_prev / res_new) < resid_damp) and (res_new > real_tol))
+        if ((res_new > real_tol) and ((res_prev / res_new) < resid_damp))
         {
           boba_warn("the residual damp was smaller than in the truncation ");
           //  Bad things may happen. We are to introduce an error definetly
@@ -327,7 +338,9 @@ struct TensorTrainAMEN
 
         checkpoint();
         auto sol_diff = sol - boba::flatten(sol_prev);
-        auto dx = ::boba::norm_frobenius(sol_diff) / ::boba::norm_frobenius(sol);
+        const auto norm_sol = ::boba::norm_frobenius(sol);
+        const auto update_scale = norm_sol > 0 ? norm_sol : ::boba::norm_frobenius(sol_prev);
+        const auto dx = update_scale > 0 ? ::boba::norm_frobenius(sol_diff) / update_scale : data_t(0);
         max_dx = boba::max(max_dx, dx);
         max_res = boba::max(max_res, res_prev);
 
@@ -362,7 +375,7 @@ struct TensorTrainAMEN
             if ((linear_system_solution_size < static_cast<size_t>(max_direct_solve_size)) or (max_direct_solve_size == -1))
             {
               auto diff = B * boba::flatten(cursol) - rhs_flat;
-              res = ::boba::norm_frobenius(diff) / norm_rhs;
+              res = ::boba::norm_frobenius(diff) / residual_scale;
             }
             else
             {
@@ -373,7 +386,7 @@ struct TensorTrainAMEN
               auto cursol_ten = boba::reshape_from_matrix<3>(cursol, {s0, s1, s2});
               auto bfun_rhs = flatten(bfun3(phia.cores[i], crA.cores[i], phia.cores[i + 1], cursol_ten));
               bfun_rhs -= rhs_flat;
-              res = ::boba::norm_frobenius(bfun_rhs) / norm_rhs;
+              res = ::boba::norm_frobenius(bfun_rhs) / residual_scale;
             }
             if (res > boba::max(real_tol * resid_damp, res_new))
             {
