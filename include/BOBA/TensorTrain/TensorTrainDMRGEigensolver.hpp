@@ -268,6 +268,9 @@ struct TensorTrainDMRGEigensolver
   }
 
 private:
+  template <typename>
+  friend struct TensorTrainDMRGEigensolverBlock;
+
   template <size_t dimension, typename operator_t, typename random_generator_t>
   TensorTrainEigenResult<dimension, data_t> solve_random(
     const operator_t& a, random_generator_t& generator) const
@@ -417,19 +420,25 @@ private:
   template <typename operator_core_type>
   static core_t environment(const core_t& previous, const core_t& x, const operator_core_type& a, bool forward)
   {
+    return environment(previous, x, a, x, forward);
+  }
+
+  template <typename operator_core_type>
+  static core_t environment(const core_t& previous, const core_t& bra, const operator_core_type& a, const core_t& ket, bool forward)
+  {
     BOBA_CALI_MARK;
-    const auto conjugate = get_conj(x);
+    const auto conjugate = get_conj(bra);
     if (forward)
     {
       // Close the old left bonds and this physical site, leaving (Y,X,b) as the
       // new open boundary. Thus each visited prefix is contracted only once per pass.
       auto first = tensor_contraction<1>({'y', 'n', 'Y'}, conjugate, {'y', 'x', 'a'}, previous, {'n', 'Y', 'x', 'a'});
       auto second = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'n', 'Y', 'x', 'a'}, first, {'m', 'b', 'Y', 'x'});
-      return tensor_contraction<2>({'m', 'b', 'Y', 'x'}, second, {'x', 'm', 'X'}, x, {'Y', 'X', 'b'});
+      return tensor_contraction<2>({'m', 'b', 'Y', 'x'}, second, {'x', 'm', 'X'}, ket, {'Y', 'X', 'b'});
     }
 
     // From the right, close outgoing bonds instead and leave (x,a,y) open.
-    auto first = tensor_contraction<1>({'x', 'm', 'X'}, x, {'X', 'b', 'Y'}, previous, {'x', 'm', 'b', 'Y'});
+    auto first = tensor_contraction<1>({'x', 'm', 'X'}, ket, {'X', 'b', 'Y'}, previous, {'x', 'm', 'b', 'Y'});
     auto second = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'x', 'm', 'b', 'Y'}, first, {'a', 'n', 'x', 'Y'});
     return tensor_contraction<2>({'a', 'n', 'x', 'Y'}, second, {'y', 'n', 'Y'}, conjugate, {'x', 'a', 'y'});
   }
@@ -455,7 +464,7 @@ private:
       auto first = tensor_contraction<1>({'x', 'm', 'X', 's'}, tensor, {'X', 'c', 'Y'}, right, {'x', 'm', 's', 'c', 'Y'});
       auto second = contract_operator_core({'a', 'n', 'm', 'c'}, a, {'x', 'm', 's', 'c', 'Y'}, first, {'a', 'n', 'x', 's', 'Y'});
       auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'x', 's', 'Y'}, second, {'y', 'n', 'Y', 's'});
-      return reshape_to_matrix(output, {input.rows(), b});
+      return reshape_to_matrix(output, {output.size() / b, b});
     }
 
     // Two sites: pass through the right operator core before the left core,
@@ -465,7 +474,7 @@ private:
     auto second = contract_operator_core({'b', 'j', 'k', 'c'}, *next, {'x', 'm', 'k', 's', 'c', 'Y'}, first, {'b', 'j', 'x', 'm', 's', 'Y'});
     auto third = contract_operator_core({'a', 'n', 'm', 'b'}, a, {'b', 'j', 'x', 'm', 's', 'Y'}, second, {'a', 'n', 'j', 'x', 's', 'Y'});
     auto output = tensor_contraction<2>({'y', 'x', 'a'}, left, {'a', 'n', 'j', 'x', 's', 'Y'}, third, {'y', 'n', 'j', 'Y', 's'});
-    return reshape_to_matrix(output, {input.rows(), b});
+    return reshape_to_matrix(output, {output.size() / b, b});
   }
 
   /**

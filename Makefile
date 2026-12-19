@@ -91,6 +91,7 @@ all: \
 	benchmark_matrix_transpose \
 	test_krylov \
 	test_lobpcg \
+	test_dmrg_eig_block \
 	test_preconditioner \
 	test_tensor_train_matrix \
 	test_quantized_tensor_train_matrix \
@@ -127,6 +128,14 @@ all: \
 # These targets enter `all`, but their solver APIs currently require CPU/Eigen.
 # Match the backend exclusions in CMake and ci.yaml so GPU builds skip them cleanly.
 ifdef BOBA_CPU
+test_dmrg_eig_block: test_dmrg_eig_block${NAME_FLAG}.out
+
+test_dmrg_eig_block${NAME_FLAG}.out: test_dmrg_eig_block${NAME_FLAG}.o boba${NAME_FLAG}.o
+	${LINK} -o $@ $^ ${LIBS}
+
+test_dmrg_eig_block${NAME_FLAG}.o: ${TESTS_DIR}/test_dmrg_eig_block.cpp ${BOBA_INC} boba${NAME_FLAG}.o
+	${COMPILE} ${OPTS} -c $< -o $@
+
 test_lobpcg: test_lobpcg${NAME_FLAG}.out
 
 test_lobpcg${NAME_FLAG}.out: test_lobpcg${NAME_FLAG}.o boba${NAME_FLAG}.o
@@ -143,7 +152,7 @@ example_dmrg_eig${NAME_FLAG}.out: example_dmrg_eig${NAME_FLAG}.o boba${NAME_FLAG
 example_dmrg_eig${NAME_FLAG}.o: ${EXAMPLES_DIR}/example_dmrg_eig.cpp ${BOBA_INC} boba${NAME_FLAG}.o
 	${COMPILE} ${OPTS} -c $< -o $@
 else
-test_lobpcg example_dmrg_eig:
+test_lobpcg test_dmrg_eig_block example_dmrg_eig:
 	echo "Skipping $@${NAME_FLAG}.out (CPU/Eigen only)"
 endif
 

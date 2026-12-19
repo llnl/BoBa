@@ -6,6 +6,7 @@ FILE(GLOB boba_tests test_*.cpp)
 # Exclude the source before creating targets when those solver APIs are unavailable.
 if(NOT BOBA_ENABLE_EIGEN OR BOBA_ENABLE_HIP OR BOBA_ENABLE_CUDA)
   filter_regex(EXCLUDE "test_lobpcg" boba_tests ${boba_tests})
+  filter_regex(EXCLUDE "test_dmrg_eig_block" boba_tests ${boba_tests})
 endif()
 # Sparse compression uses host Eigen SVD, including in accelerator builds.
 if(NOT BOBA_ENABLE_EIGEN)

@@ -17,6 +17,140 @@
     test_lobpcg_real_and_complex:
       skip: [cuda, hip]
 
+  test_dmrg_eig_block:
+    block_eigen_scalar:
+      inputs: "--states 1"
+      skip: [cuda, hip]
+    block_eigen_two_site:
+      skip: [cuda, hip]
+    block_eigen_one_site:
+      inputs: "--sites 1"
+      skip: [cuda, hip]
+    block_eigen_iterative:
+      inputs: "--iterative"
+      skip: [cuda, hip]
+    block_eigen_complex:
+      inputs: "--complex"
+      skip: [cuda, hip]
+    block_eigen_complex_one_site_iterative:
+      inputs: "--complex --sites 1 --iterative"
+      skip: [cuda, hip]
+    block_eigen_coo:
+      inputs: "--operator_format coo"
+      skip: [cuda, hip]
+    block_eigen_bcoo_complex_iterative:
+      inputs: "--operator_format bcoo --complex --iterative"
+      skip: [cuda, hip]
+    block_eigen_single_mode:
+      inputs: "--single_mode"
+      skip: [cuda, hip]
+    block_eigen_coo_single_mode:
+      inputs: "--operator_format coo --single_mode"
+      skip: [cuda, hip]
+    block_eigen_bcoo_single_mode:
+      inputs: "--operator_format bcoo --single_mode"
+      skip: [cuda, hip]
+    block_eigen_edge_cases:
+      inputs: "--edge_cases"
+      skip: [cuda, hip]
+    block_eigen_four_modes:
+      inputs: "--four_modes"
+      skip: [cuda, hip]
+    block_eigen_four_modes_one_site_scalar:
+      inputs: "--four_modes --sites 1 --states 1 --require_backward"
+      skip: [cuda, hip]
+    block_eigen_coo_complex_one_site:
+      inputs: "--operator_format coo --complex --sites 1"
+      skip: [cuda, hip]
+    block_eigen_bcoo_residual_truncation:
+      inputs: "--operator_format bcoo --iterative --residual_truncation"
+      skip: [cuda, hip]
+    # Check difficult paths explicitly: printed sweep counts and requested
+    # iterative solvers alone do not establish that those paths ran.
+    block_eigen_coo_backward:
+      inputs: "--operator_format coo --four_modes --sites 1 --states 1 --require_backward"
+      skip: [cuda, hip]
+    block_eigen_bcoo_backward:
+      inputs: "--operator_format bcoo --four_modes --sites 1 --states 1 --require_backward"
+      skip: [cuda, hip]
+    block_eigen_complex_coo_backward:
+      inputs: "--operator_format coo --complex --sites 1 --states 1 --require_backward"
+      skip: [cuda, hip]
+    block_eigen_complex_bcoo_backward:
+      inputs: "--operator_format bcoo --complex --sites 1 --states 1 --require_backward"
+      skip: [cuda, hip]
+    block_eigen_coo_initial_and_invalid:
+      inputs: "--operator_format coo --edge_cases"
+      skip: [cuda, hip]
+    block_eigen_bcoo_initial_and_invalid:
+      inputs: "--operator_format bcoo --edge_cases"
+      skip: [cuda, hip]
+    block_eigen_sweep_and_local_limits:
+      inputs: "--limits"
+      skip: [cuda, hip]
+    block_eigen_coo_sweep_and_local_limits:
+      inputs: "--operator_format coo --limits"
+      skip: [cuda, hip]
+    block_eigen_bcoo_sweep_and_local_limits:
+      inputs: "--operator_format bcoo --limits"
+      skip: [cuda, hip]
+    # Three coupled components, one missing block pair, exact middle rank n^2,
+    # and independent projector residuals. The cap case has an analytic lower
+    # bound on the eigenvalue error and does not also impose a one-sweep limit.
+    block_eigen_known_rank4:
+      inputs: "--known_rank --points 2"
+      skip: [cuda, hip]
+    block_eigen_known_rank9:
+      inputs: "--known_rank"
+      skip: [cuda, hip]
+    block_eigen_known_rank16_iterative:
+      inputs: "--known_rank --points 4 --iterative --seed 6132"
+      skip: [cuda, hip]
+    block_eigen_coo_known_rank16_iterative:
+      inputs: "--operator_format coo --known_rank --points 4 --iterative --seed 6132"
+      skip: [cuda, hip]
+    block_eigen_bcoo_known_rank16_iterative:
+      inputs: "--operator_format bcoo --known_rank --points 4 --iterative --seed 6132"
+      skip: [cuda, hip]
+    block_eigen_known_rank9_one_site:
+      inputs: "--known_rank --sites 1 --iterative"
+      skip: [cuda, hip]
+    block_eigen_coo_known_rank9:
+      inputs: "--operator_format coo --known_rank --iterative"
+      skip: [cuda, hip]
+    block_eigen_bcoo_known_rank9:
+      inputs: "--operator_format bcoo --known_rank"
+      skip: [cuda, hip]
+    block_eigen_bcoo_known_rank9_residual:
+      inputs: "--operator_format bcoo --known_rank --residual_truncation"
+      skip: [cuda, hip]
+    block_eigen_known_rank_insufficient_cap:
+      inputs: "--known_rank --capped"
+      skip: [cuda, hip]
+    block_eigen_bcoo_known_rank_insufficient_cap:
+      inputs: "--operator_format bcoo --known_rank --capped --residual_truncation"
+      skip: [cuda, hip]
+    # Random eigenvectors spread over three unequal components; check the
+    # complete low subspace, including repeated and near-zero eigenvalues.
+    block_eigen_prescribed_near_zero:
+      inputs: "--prescribed_spectrum"
+      skip: [cuda, hip]
+    block_eigen_complex_prescribed_near_zero:
+      inputs: "--prescribed_spectrum --complex --iterative"
+      skip: [cuda, hip]
+    block_eigen_coo_prescribed_near_zero:
+      inputs: "--operator_format coo --prescribed_spectrum --sites 1"
+      skip: [cuda, hip]
+    block_eigen_bcoo_complex_prescribed_near_zero:
+      inputs: "--operator_format bcoo --prescribed_spectrum --complex --iterative --residual_truncation"
+      skip: [cuda, hip]
+    block_eigen_complex_repeated_subspace:
+      inputs: "--prescribed_spectrum --complex --degenerate --seed 9437"
+      skip: [cuda, hip]
+    block_eigen_bcoo_complex_repeated_subspace:
+      inputs: "--operator_format bcoo --prescribed_spectrum --complex --degenerate --sites 1 --iterative --seed 9437"
+      skip: [cuda, hip]
+
   example_dmrg_eig:
     # Sweep width and number of states are independent. Coupling makes the target
     # states nonseparable, so success requires more than independent 1D eigensolves.
