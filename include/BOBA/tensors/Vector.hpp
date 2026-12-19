@@ -248,16 +248,8 @@ struct Vector : Tensor<1, space, _data_t>
       return data_t{0};
     }
 
-    auto this_data = this->const_data();
-
-    data_t value = 0.0;
-
-    ::boba::sum_reduce<space>(value, index_t(0), this->size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<data_t> & local_value)
-    {
-      local_value += ::boba::abs(this_data[i]);
-    });
-
-    return value;
+    return boba::transform_reduce<space, detail::reduction_t::sum>(
+      this->const_data(), this->size(), [] __boba_host_device__(data_t value) { return data_t{boba::abs(value)}; });
   }
 
   /**

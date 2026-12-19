@@ -1666,44 +1666,22 @@ std::pair<data_t, size_t> tensor_interpolation_error_estimator(
 // Section: NaN checks
 // -------------------------------------------------------------------------------------
 
+/**
+ * @brief Checks tensor entries for non-finite scalar components in their execution space.
+ * @param tensor Input tensor; an empty tensor passes.
+ * Asserts that the transformed count of non-finite entries is zero.
+ */
 template <size_t dimension, execution_space space, typename data_t>
 void nan_check(Tensor<dimension, space, data_t> const& tensor)
 {
   BOBA_CALI_MARK
-
-  if constexpr (space == host_space)
+  const auto nonfinite = [] __boba_host_device__(data_t value)
   {
-    using real_data_t = typename Tensor<dimension, space, data_t>::real_data_t;
-    auto data = tensor.const_data();
-
-    size_t nans_count = 0;
-
-    ::boba::sum_reduce<space>(nans_count, index_t(0), tensor.size(), [=](index_t i, sum_reducer_operator<index_t>& local_nans_count)
-    {
-      auto x = data[i];
-      bool trap = false;
-      if constexpr (std::is_same_v<data_t, real_data_t>)
-      {
-        trap = boba::isfinite(x);
-      }
-      else
-      {
-        trap = boba::isfinite(boba::real(x));
-        trap = trap && boba::isfinite(boba::imag(x));
-      }
-      if (not(trap))
-      {
-        local_nans_count += 1;
-      }
-    });
-
-    boba_always_assert_equal(nans_count, index_t(0), "nantrap sprung!");
-  }
-  else
-  {
-    Tensor<dimension, host_space, data_t> tensor_cpu{tensor};
-    nan_check(tensor_cpu);
-  }
+    return static_cast<index_t>(!boba::isfinite(boba::real(value)) || !boba::isfinite(boba::imag(value)));
+  };
+  const index_t nans_count = boba::transform_reduce<space, detail::reduction_t::sum>(
+    tensor.const_data(), tensor.size(), nonfinite);
+  boba_always_assert_equal(nans_count, index_t(0), "nantrap sprung!");
 }
 
 template <execution_space space, typename data_t>
@@ -1750,7 +1728,9 @@ auto norm_inf(Vector<space, data_t> const& vector)
 
 /**
  * \brief
- * L1 norm of a tensor.
+ * L1 norm of a tensor via an absolute-value transform reduction.
+ * @param tensor Input tensor.
+ * @return Sum of entry magnitudes.
  */
 
 template <size_t dimension, execution_space space, typename data_t>
@@ -1758,18 +1738,8 @@ typename Tensor<dimension, space, data_t>::real_data_t
 norm_l1(Tensor<dimension, space, data_t> const& tensor)
 {
   checkpoint();
-  using real_data_t = typename Tensor<dimension, space, data_t>::real_data_t;
-
-  auto tensor_data = tensor.const_data();
-
-  real_data_t value = 0.0;
-
-  ::boba::sum_reduce<space>(value, index_t(0), tensor.size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<real_data_t> & local_value)
-  {
-    local_value += boba::abs(tensor_data[i]);
-  });
-
-  return value;
+  return boba::transform_reduce<space, detail::reduction_t::sum>(
+    tensor.const_data(), tensor.size(), [] __boba_host_device__(data_t value) { return boba::abs(value); });
 }
 
 template <execution_space space, typename data_t>
@@ -1788,8 +1758,10 @@ auto norm_l1(Vector<space, data_t> const& vector)
 
 /**
  * \brief
- * Frobenius norm of a tensor.
- * \tparam force_naive Use the backend reduction instead of the manual CUDA reduction.
+ * Frobenius norm of a tensor via a squared-magnitude transform reduction.
+ * @tparam force_naive Retained for source compatibility; both values use manual GPU reductions.
+ * @param tensor Input tensor.
+ * @return Square root of the sum of squared entry magnitudes.
  */
 
 template <bool force_naive = false, size_t dimension, execution_space space, typename data_t>
@@ -1797,27 +1769,12 @@ typename Tensor<dimension, space, data_t>::real_data_t
 norm_frobenius(Tensor<dimension, space, data_t> const& tensor)
 {
   checkpoint();
-  using real_data_t = typename Tensor<dimension, space, data_t>::real_data_t;
-
-  auto tensor_data = tensor.const_data();
-
-  real_data_t value = 0.0;
-
-  if constexpr(boba_cuda_enabled() and (space == execution_space::CUDA) and not(force_naive))
+  const auto square = [] __boba_host_device__(data_t value)
   {
-    auto square = []__boba_host_device__(data_t x){ return ::boba::abs(::boba::conj(x)*x); };
-    value = detail::reduction_driver<detail::reduction_t::sum>(tensor.data(), tensor.size(), square);
-  }
-  else
-  {
-    ::boba::sum_reduce<space>(value, index_t(0), tensor.size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<real_data_t> & local_value)
-    {
-      auto entry = tensor_data[i];
-      local_value += ::boba::abs(::boba::conj(entry) * entry);
-    });
-  }
-
-  return boba::sqrt(value);
+    return boba::abs(boba::conj(value) * value);
+  };
+  return boba::sqrt(boba::transform_reduce<space, detail::reduction_t::sum>(
+    tensor.const_data(), tensor.size(), square));
 }
 
 template <bool force_naive = false, execution_space space, typename data_t>

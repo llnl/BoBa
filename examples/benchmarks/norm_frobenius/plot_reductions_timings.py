@@ -35,6 +35,7 @@ def read_timings(csv_path):
 
 
 def main():
+    """Plot backend-labelled reduction timings from the selected CSV file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "csv_file",
@@ -57,7 +58,13 @@ def main():
     values, backends = read_timings(args.csv_file)
     output_path = args.output or args.csv_file.with_suffix(".png")
     sum_reduce_label = (
-        "RAJA sum_reduce"
+        "CUDA manual transform + sum"
+        if backends == {"CUDA_manual"}
+        else "HIP manual transform + sum"
+        if backends == {"HIP_manual"}
+        else "CPU transform + sum"
+        if backends == {"CPU"}
+        else "RAJA sum_reduce"
         if backends == {"RAJA"}
         else "Kokkos sum_reduce"
         if backends == {"Kokkos"}

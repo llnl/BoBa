@@ -4,6 +4,7 @@
 
 #include "BOBA/abstractions/math.hpp"
 #include "BOBA/backends/boba_cuda.hpp"
+#include "BOBA/backends/boba_hip.hpp"
 
 // -----------------------------------------------------
 // Definitions
@@ -27,9 +28,7 @@ enum struct reduction_t
   min,
 };
 
-#ifdef BOBA_CUDA
-
-/** @brief Returns the neutral value for a manual reduction. */
+/** @brief Returns the neutral value for the selected reduction and scalar type. */
 template <reduction_t reduction, typename data_t>
 __boba_host_device__ constexpr data_t reduction_identity()
 {
@@ -46,6 +45,8 @@ __boba_host_device__ constexpr data_t reduction_identity()
     return data_t{};
   }
 }
+
+#if defined(BOBA_CUDA) || defined(BOBA_HIP)
 
 template <typename data_t>
 struct floating_atomic_bits;
@@ -82,7 +83,11 @@ struct floating_atomic_bits<double>
   }
 };
 
-/** @brief Atomically combines a block extremum, using CAS for floating point values. */
+/**
+ * @brief Atomically combines a block extremum, using CAS for floating point values.
+ * @param destination Device scalar updated with the selected minimum or maximum.
+ * @param candidate Block extremum to combine; only min/max reductions are supported.
+ */
 template <reduction_t reduction, typename data_t>
 __device__ inline void atomic_extrema(data_t* destination, data_t candidate)
 {
@@ -111,27 +116,39 @@ __device__ inline void atomic_extrema(data_t* destination, data_t candidate)
   }
   else if constexpr (reduction == reduction_t::min)
   {
-    atomicMin(destination, candidate);
+    if constexpr (std::is_unsigned_v<data_t> && sizeof(data_t) == sizeof(unsigned long long))
+    {
+      atomicMin(reinterpret_cast<unsigned long long*>(destination), static_cast<unsigned long long>(candidate));
+    }
+    else
+    {
+      atomicMin(destination, candidate);
+    }
   }
   else
   {
-    atomicMax(destination, candidate);
+    if constexpr (std::is_unsigned_v<data_t> && sizeof(data_t) == sizeof(unsigned long long))
+    {
+      atomicMax(reinterpret_cast<unsigned long long*>(destination), static_cast<unsigned long long>(candidate));
+    }
+    else
+    {
+      atomicMax(destination, candidate);
+    }
   }
 }
 
 /**
- * @brief A warp-level reduction, where a warp of threads share information directly
- * via warp intrinsics
+ * @brief Reduces scalar lane values within a CUDA warp or HIP wavefront using shuffle intrinsics.
  * \param value current thread's value that will be reduced
  * \return return value of lane 0 is the reduction (e.g. sum) of all values across the warp.
  * For lane > 0, the value is some partial reduction
+ * All lanes in the warp or wavefront must participate.
  */
 
 template <reduction_t reduction, typename data_t>
 __device__ inline data_t warp_reduce(data_t value)
 {
-  auto all_threads_active = 0xfffffffff;
-
   // Assume we have 8 lanes (warpSize = 8)
   //    x0, x1, x2, x3, x4, x5, x6, x7
   // offset = 4
@@ -145,7 +162,11 @@ __device__ inline data_t warp_reduce(data_t value)
   //    x0+x4+x2+x6+x1+x5+x3+x6, (...)
   for(int offset = warpSize / 2; offset > 0; offset /= 2)
   {
-    auto other_value = __shfl_down_sync(all_threads_active, value, offset);
+#ifdef BOBA_CUDA
+    auto other_value = __shfl_down_sync(0xffffffffu, value, offset);
+#else
+    auto other_value = __shfl_down(value, offset);
+#endif
     if constexpr(reduction == reduction_t::sum)
     {
       value += other_value;
@@ -164,9 +185,10 @@ __device__ inline data_t warp_reduce(data_t value)
 }
 
 /**
- * @brief Block-level reduction via a series of warp-wise reductions
+ * @brief Reduces within warps/wavefronts, then combines their shared-memory partials in the first warp/wavefront.
  * \param value current thread's value that will be reduced
  * \return Thread 0 holds the block-wise reduction of values.
+ * The block size must be a multiple of warpSize and contain at most 32 warps.
  */
 
 template <reduction_t reduction, typename data_t>
@@ -213,7 +235,7 @@ __device__ inline auto block_reduce(data_t value)
   //    [ lane 0,    lane 1, ... lane ?, ... ]  [ lane 0, lane 1, ...  ]  [ lane 0, lane 1, ...  ]
   //   shared[0], shared[1], ...    0.0,          0.0, ....
   //
-  int warps_per_block = tsize / warpSize;
+  const auto warps_per_block = tsize / static_cast<unsigned int>(warpSize);
   data_t warpwise_sums = reduction_identity<reduction, data_t>();
   if(thread_id < warps_per_block)
   {
@@ -233,11 +255,15 @@ __device__ inline auto block_reduce(data_t value)
 }
 
 /**
- * @brief Device-wise reduction where
+ * @brief Transforms device array elements and reduces them on CUDA or HIP, where
  * (1) the collection of threads iterate over the whole array pulling in data elements
  * (2) "operation" is applied to each data element
  * (3) block-wise reductions compute the reduced value over a whole block
  * (4) each block writes the result to either an output array or atomically to the final result (see force_atomics)
+ * @param data Device array with length elements.
+ * @param length Number of input elements, traversed with a grid stride.
+ * @param operation Pure device-callable scalar transformation.
+ * @param result Device block workspace or initialized scalar, according to force_atomics.
  */
 
  template <reduction_t reduction, size_t block_size, bool force_atomics, typename data_t, typename index_t, typename out_data_t, typename operation_t>
@@ -245,11 +271,11 @@ __launch_bounds__(block_size)
 __global__
 void cuda_reduce(const data_t* data, index_t length, const operation_t operation, out_data_t* result)
 {
-  int block_id = blockIdx.x;
-  int thread_id = threadIdx.x;
+  const auto block_id = blockIdx.x;
+  const auto thread_id = threadIdx.x;
 
-  int bsize = gridDim.x;
-  int tsize = blockDim.x;
+  const auto bsize = gridDim.x;
+  const auto tsize = blockDim.x;
 
   boba::Multiindexer<2> grid_mid({static_cast<boba::index_t>(tsize), static_cast<boba::index_t>(bsize)});
 
@@ -260,10 +286,10 @@ void cuda_reduce(const data_t* data, index_t length, const operation_t operation
   // Use multiple accumulators to prevent serialization of the reads
   out_data_t value = reduction_identity<reduction, out_data_t>();
 
-  for(int i = thread_offset; i < length; i += grid_size)
+  for (index_t i = static_cast<index_t>(thread_offset); i < length; i += static_cast<index_t>(grid_size))
   {
     auto raw_data_value = data[i];
-    auto data_value = operation(raw_data_value);
+    const out_data_t data_value = operation(raw_data_value);
     if constexpr(reduction == reduction_t::sum)
     {
       value += data_value;
@@ -289,7 +315,14 @@ void cuda_reduce(const data_t* data, index_t length, const operation_t operation
     {
       if constexpr(reduction == reduction_t::sum)
       {
-        atomicAdd(result, block_reduction_value);
+        if constexpr (std::is_integral_v<out_data_t> && sizeof(out_data_t) == sizeof(unsigned long long))
+        {
+          atomicAdd(reinterpret_cast<unsigned long long*>(result), static_cast<unsigned long long>(block_reduction_value));
+        }
+        else
+        {
+          atomicAdd(result, block_reduction_value);
+        }
       }
       else
       {
@@ -306,13 +339,21 @@ void cuda_reduce(const data_t* data, index_t length, const operation_t operation
 #endif
 
 /**
- * @brief See reduction_driver
+ * @brief Transforms a device array and atomically combines block results into a device scalar.
+ * @param data Device input array of length elements.
+ * @param length Number of elements; zero returns the reduction identity.
+ * @param final_operation Device-callable scalar transformation.
+ * @return Reduced scalar copied to the host after this reduction completes.
  */
 
 template <reduction_t reduction, int block_size, typename data_t, typename index_t, typename operation_t>
 inline std::invoke_result_t<operation_t, data_t> reduction_final(const data_t* data, index_t length, operation_t final_operation)
 {
   using output_t = std::invoke_result_t<operation_t, data_t>;
+  if (length == 0)
+  {
+    return reduction_identity<reduction, output_t>();
+  }
 #ifdef BOBA_CUDA
   // Output memory
   void* d_output = nullptr;
@@ -350,6 +391,22 @@ inline std::invoke_result_t<operation_t, data_t> reduction_final(const data_t* d
   cuda_assert(cudaMemcpy(&output, d_output, sizeof(output_t), kind));
 
   cuda_assert(cudaFree(d_output));
+#elif defined(BOBA_HIP)
+  output_t* d_output = nullptr;
+  hip_assert(hipMalloc(reinterpret_cast<void**>(&d_output), sizeof(output_t)));
+  const output_t identity = reduction_identity<reduction, output_t>();
+  hip_assert(hipMemcpy(d_output, &identity, sizeof(output_t), hipMemcpyHostToDevice));
+  const size_t threads_per_block = static_cast<size_t>(block_size);
+  const size_t grid_size = boba::min(
+    (static_cast<size_t>(length) + threads_per_block - 1) / threads_per_block, reduction_block_size);
+  hipLaunchKernelGGL(
+    (cuda_reduce<reduction, static_cast<size_t>(block_size), true, data_t, index_t, output_t, operation_t>),
+    dim3(static_cast<unsigned int>(grid_size)), dim3(static_cast<unsigned int>(block_size)),
+    0, 0, data, length, final_operation, d_output);
+  hip_assert(hipGetLastError());
+  output_t output;
+  hip_assert(hipMemcpy(&output, d_output, sizeof(output_t), hipMemcpyDeviceToHost));
+  hip_assert(hipFree(d_output));
 #else
   boba_ignore(data);
   boba_ignore(length);
@@ -359,7 +416,12 @@ inline std::invoke_result_t<operation_t, data_t> reduction_final(const data_t* d
 }
 
 /**
-  * @brief See reduction_driver
+  * @brief Transforms device input into one reduced scalar per workspace block.
+  * @param grid_size Number of blocks, matching the output workspace capacity.
+  * @param data Device input array of length elements.
+  * @param length Number of input elements.
+  * @param d_output Device workspace receiving block reductions.
+  * @param operation Device-callable scalar transformation, copied into launch argument storage.
   */
 
 template <reduction_t reduction, size_t block_size, typename data_t, typename index_t, typename out_data_t, typename operation_t>
@@ -368,7 +430,8 @@ inline void reduction_workspace(index_t grid_size, const data_t* data, index_t l
 #ifdef BOBA_CUDA
   size_t shared_memory_bytes = 0;
   cudaStream_t stream = 0;
-  void* args[] = {(void*)&data, (void*)&length, (void*)&operation, (void*)&d_output};
+  auto kernel_operation = operation;
+  void* args[] = {&data, &length, &kernel_operation, &d_output};
   cuda_assert(cudaLaunchKernel(
     (const void*)cuda_reduce<reduction, block_size, false, data_t, index_t, out_data_t, std::decay_t<operation_t>>,
     grid_size,
@@ -376,6 +439,12 @@ inline void reduction_workspace(index_t grid_size, const data_t* data, index_t l
     args,
     shared_memory_bytes,
     stream));
+#elif defined(BOBA_HIP)
+  hipLaunchKernelGGL(
+    (cuda_reduce<reduction, block_size, false, data_t, index_t, out_data_t, std::decay_t<operation_t>>),
+    dim3(static_cast<unsigned int>(grid_size)), dim3(static_cast<unsigned int>(block_size)),
+    0, 0, data, length, operation, d_output);
+  hip_assert(hipGetLastError());
 #else
   boba_ignore(grid_size);
   boba_ignore(data);
@@ -385,14 +454,19 @@ inline void reduction_workspace(index_t grid_size, const data_t* data, index_t l
 }
 
 /**
-  * @brief Performs a reduction of operation(data_i) on gpus, using a workspace to store intermediate results
+  * @brief Reduces operation(data[i]) on CUDA or HIP without storing transformed elements.
+  * @param data Device input array of length elements.
+  * @param length Number of elements; zero returns the reduction identity.
+  * @param operation Device-callable transformation returning a supported scalar type.
+  * @return Reduced host scalar.
+  * Inputs of at least reduction_block_size squared elements use a workspace of block partials.
   */
 
 template <reduction_t reduction, typename data_t, typename index_t, typename operation_t>
 inline std::invoke_result_t<operation_t, data_t> reduction_driver(const data_t* data, index_t length, operation_t&& operation)
 {
   using operation_result_t = std::invoke_result_t<operation_t, data_t>;
-#ifdef BOBA_CUDA
+#if defined(BOBA_CUDA) || defined(BOBA_HIP)
 
   if (length == 0)
   {
@@ -409,7 +483,11 @@ inline std::invoke_result_t<operation_t, data_t> reduction_driver(const data_t* 
   //
   auto grid_size = reduction_block_size;
   operation_result_t* d_workspace = nullptr;
+#ifdef BOBA_CUDA
   cuda_assert(cudaMalloc(&d_workspace, grid_size * sizeof(operation_result_t)));
+#else
+  hip_assert(hipMalloc(reinterpret_cast<void**>(&d_workspace), grid_size * sizeof(operation_result_t)));
+#endif
 
   //
   // Perform reduction into workspace
@@ -419,21 +497,29 @@ inline std::invoke_result_t<operation_t, data_t> reduction_driver(const data_t* 
   //
   // Perform reduction on the workspace to a final scalar value.
   //
+  // The second pass combines partials; it must not apply the input transform again.
   auto identity = []__boba_host_device__(operation_result_t x) { return x; };
   auto final_value = reduction_final<reduction, reduction_block_size>(d_workspace, grid_size, identity);
 
+#ifdef BOBA_CUDA
   cuda_assert(cudaFree(d_workspace));
+#else
+  hip_assert(hipFree(d_workspace));
+#endif
   return final_value;
 #else
   boba_ignore(data);
   boba_ignore(length);
-  boba_error("This function requires BOBA_CUDA=1");
+  boba_error("This function requires BOBA_CUDA=1 or BOBA_HIP=1");
   return operation_result_t{0};
 #endif
 }
 
 /**
-  * @brief Performs a reduction of data_i on gpus (the operation is the identity)
+  * @brief Reduces a device array with the identity transform on CUDA or HIP.
+  * @param data Device input array of length elements.
+  * @param length Number of elements; zero returns the reduction identity.
+  * @return Reduced host scalar.
   */
 
 template <reduction_t reduction, typename data_t, typename index_t>

@@ -70,6 +70,12 @@ void measure_sum(bool& check, std::ostream& csv, const char* method, reduction_t
 
 } // namespace
 
+/**
+ * @brief Times scalar sums, checks results against a host reference, and writes backend-labelled CSV rows.
+ * @param argc Number of command-line arguments.
+ * @param argv Benchmark size, repetitions, and optional CSV output arguments.
+ * @return Check status after finalizing BoBa runtime state.
+ */
 int main(int argc, char* argv[])
 {
   boba::init();
@@ -135,9 +141,9 @@ int main(int argc, char* argv[])
       measure_sum(check, csv, "cuda_manual", [&]() { return boba::unary_sum_reduce<1>(vector); },
                   size, repetitions, expected);
     }
-    if constexpr (boba::boba_raja_enabled())
+    if constexpr (boba::boba_hip_enabled())
     {
-      measure_sum(check, csv, "raja", [&]() { return boba::unary_sum_reduce<2>(vector); },
+      measure_sum(check, csv, "hip_manual", [&]() { return boba::unary_sum_reduce<1>(vector); },
                   size, repetitions, expected);
     }
     measure_sum(check, csv, "host", [&]() { return boba::unary_sum_reduce(host_vector); },

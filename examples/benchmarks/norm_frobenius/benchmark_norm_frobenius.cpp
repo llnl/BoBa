@@ -93,6 +93,12 @@ double measure_norm(bool& check, norm_t norm, size_t repetitions, double expecte
 
 } // namespace
 
+/**
+ * @brief Times Frobenius norms, checks results against a host reference, and writes backend-labelled CSV rows.
+ * @param argc Number of command-line arguments.
+ * @param argv Benchmark size, repetitions, and optional CSV output arguments.
+ * @return Check status after finalizing BoBa runtime state.
+ */
 int main(int argc, char* argv[])
 {
   boba::init();
@@ -135,7 +141,7 @@ int main(int argc, char* argv[])
   if (csv.tellp() == std::streampos(0))
   {
     csv << "N,repetitions,sum_reduce_backend,sum_reduce_ms,cuda_manual_ms,"
-           "cub_transform_sum_ms,host_ms,raja_over_cuda_manual\n";
+           "cub_transform_sum_ms,host_ms,sum_reduce_over_cuda_manual\n";
   }
   csv << std::setprecision(17);
 
@@ -162,8 +168,8 @@ int main(int argc, char* argv[])
 #endif
     const double host_ms = measure_norm(check, [&]() { return boba::norm_frobenius(host_vector); },
                                         repetitions, expected);
-    const char* backend = boba::boba_raja_enabled() ? "RAJA" :
-                          boba::boba_kokkos_enabled() ? "Kokkos" : "BoBa_fallback";
+    const char* backend = boba::boba_cuda_enabled() ? "CUDA_manual" :
+                          boba::boba_hip_enabled() ? "HIP_manual" : "CPU";
     csv << size << ',' << repetitions << ',' << backend << ',' << backend_ms << ','
         << manual_ms << ',' << cub_ms << ',' << host_ms << ',' << backend_ms / manual_ms << '\n';
   }

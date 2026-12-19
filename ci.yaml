@@ -424,6 +424,18 @@
       skip: [cuda, hip]
 
   test_reductions:
+    test_reductions_empty:
+      inputs: "-n 0"
+      skip: []
+    test_reductions_single:
+      inputs: "-n 1"
+      skip: []
+    test_reductions_partial_block:
+      inputs: "-n 513"
+      skip: []
+    test_reductions_manual_two_pass:
+      inputs: "-n 1048579"
+      skip: []
     test_reductions_1e2:
       inputs: "-n 100"
       skip: []

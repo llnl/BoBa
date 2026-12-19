@@ -317,19 +317,16 @@ void print_empty_estimated_counts(const sparse_tensor<dimension>& tensor, const 
 /**
  * \brief Returns true when every weight and factor entry is finite and
  * nonnegative and every factor column sums to one within 1e-10.
+ * Weight validation reduces a scalar invalid-entry transformation.
  */
 template <std::size_t dimension>
 bool model_is_valid_probability_model(const CPAPRModel<dimension>& model)
 {
-  auto weights_view = model.weights().const_view();
-  boba::index_t number_invalid_weights = 0;
-  ::boba::sum_reduce<space>(number_invalid_weights, 0_z, model.weights().size(), [=] __boba_host_device__(boba::index_t r, boba::sum_reducer_operator<boba::index_t>& local_count)
-  {
-    if (!boba::isfinite(weights_view(r)) || weights_view(r) < 0.0)
+  const boba::index_t number_invalid_weights = boba::transform_reduce<space, boba::detail::reduction_t::sum>(
+    model.weights().const_data(), model.weights().size(), [] __boba_host_device__(double weight)
     {
-      local_count += boba::index_t(1);
-    }
-  });
+      return static_cast<boba::index_t>(!boba::isfinite(weight) || weight < 0.0);
+    });
   if (number_invalid_weights > 0)
   {
     return false;
@@ -460,88 +457,73 @@ sparse_tensor<dimension> generate_gaussian_binned_tensor(
   return sparse_tensor<dimension>(dims, std::move(index_lists), std::move(values));
 }
 
+/**
+ * @brief Computes Shannon entropy using stored counts divided by their total mass.
+ * @param tensor Sparse nonnegative finite counts; the input is unchanged.
+ * @return Entropy in nats, or zero when the total mass is nonpositive.
+ */
 template <std::size_t dimension>
 double sparse_tensor_entropy(const sparse_tensor<dimension>& tensor)
 {
-  auto values_view = tensor.values().const_view();
-  const auto nnz = static_cast<std::size_t>(tensor.nnz());
-  double mass = 0.0;
-  ::boba::sum_reduce<space>(mass, 0_z, nnz, [=] __boba_host_device__(std::size_t entry, boba::sum_reducer_operator<double>& local_mass)
-  {
-    local_mass += values_view(static_cast<boba::index_t>(entry));
-  });
+  const auto& values = tensor.values();
+  const double mass = values.sum_reduce();
   if (mass <= 0.0)
   {
     return 0.0;
   }
-
-  double entropy = 0.0;
-  ::boba::sum_reduce<space>(entropy, 0_z, nnz, [=] __boba_host_device__(std::size_t entry, boba::sum_reducer_operator<double>& local_entropy)
-  {
-    const double probability = values_view(static_cast<boba::index_t>(entry)) / mass;
-    if (probability > 0.0)
+  return boba::transform_reduce<space, boba::detail::reduction_t::sum>(
+    values.const_data(), values.size(), [=] __boba_host_device__(double value)
     {
-      local_entropy += -probability * std::log(probability);
-    }
-  });
-  return entropy;
+      const double probability = value / mass;
+      return probability > 0.0 ? -probability * boba::log(probability) : 0.0;
+    });
 }
 
 /**
  * \brief Shannon entropy (nats) of the completed tensor, normalized to a distribution.
  *
  * Non-finite and nonpositive estimates are treated as zero. Estimates are
- * scaled by their maximum before normalizing to avoid overflow.
+ * scaled by their maximum before normalizing to avoid overflow. Scalar
+ * transformations reduce the maximum, scaled mass, and entropy.
+ * @param model Model whose decompressed estimates define the distribution.
+ * @return Shannon entropy in nats, or zero for an empty or nonpositive distribution.
  */
 template <std::size_t dimension>
 double tensor_entropy(const CPAPRModel<dimension>& model)
 {
   const auto estimates = model.decompress();
-  auto estimates_view = estimates.const_view();
   const auto bins = estimates.size();
-
-  double max_estimate = 0.0;
-  ::boba::max_reduce<space>(max_estimate, 0_z, bins, [=] __boba_host_device__(boba::index_t flat, boba::max_reducer_operator<double>& local_max)
-  {
-    const double estimate = estimates_view(flat);
-    if (boba::isfinite(estimate) && estimate > 0.0)
+  const double max_estimate = boba::max(0.0, boba::transform_reduce<space, boba::detail::reduction_t::max>(
+    estimates.const_data(), bins, [] __boba_host_device__(double estimate)
     {
-      local_max.max(estimate);
-    }
-  });
+      return boba::isfinite(estimate) && estimate > 0.0 ? estimate : 0.0;
+    }));
   if (!(max_estimate > 0.0) || !boba::isfinite(max_estimate))
   {
     return 0.0;
   }
-
-  double scaled_mass = 0.0;
-  ::boba::sum_reduce<space>(scaled_mass, 0_z, bins, [=] __boba_host_device__(boba::index_t flat, boba::sum_reducer_operator<double>& local_mass)
-  {
-    const double estimate = estimates_view(flat);
-    if (boba::isfinite(estimate) && estimate > 0.0)
+  const double scaled_mass = boba::transform_reduce<space, boba::detail::reduction_t::sum>(
+    estimates.const_data(), bins, [=] __boba_host_device__(double estimate)
     {
-      local_mass += estimate / max_estimate;
-    }
-  });
+      return boba::isfinite(estimate) && estimate > 0.0 ? estimate / max_estimate : 0.0;
+    });
   if (!(scaled_mass > 0.0) || !boba::isfinite(scaled_mass))
   {
     return 0.0;
   }
-
-  double entropy = 0.0;
-  ::boba::sum_reduce<space>(entropy, 0_z, bins, [=] __boba_host_device__(boba::index_t flat, boba::sum_reducer_operator<double>& local_entropy)
-  {
-    const double estimate = estimates_view(flat);
-    if (boba::isfinite(estimate) && estimate > 0.0)
+  return boba::transform_reduce<space, boba::detail::reduction_t::sum>(
+    estimates.const_data(), bins, [=] __boba_host_device__(double estimate)
     {
-      const double probability = (estimate / max_estimate) / scaled_mass;
-      if (probability > 0.0)
+      if (boba::isfinite(estimate) && estimate > 0.0)
       {
-        local_entropy += -probability * boba::log(probability);
+        const double probability = (estimate / max_estimate) / scaled_mass;
+        if (probability > 0.0)
+        {
+          return -probability * boba::log(probability);
+        }
       }
-    }
-  });
-  return entropy;
+      return 0.0;
+    });
 }
 
 void test_cp_apr_solver_reuse(bool& check)

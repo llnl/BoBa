@@ -244,6 +244,74 @@ namespace detail
 
 } // namespace detail
 
+/**
+ * @brief Reduces operation(data[i]) with manual CUDA/HIP kernels or a CPU loop.
+ * @tparam space Execution space of the input array.
+ * @tparam reduction Scalar sum, minimum, or maximum operation.
+ * @param data Input array accessible in space; may be null when size is zero.
+ * @param size Number of input elements.
+ * @param operation Pure scalar transformation, device-callable for GPU inputs.
+ * @return Reduced transformed values, or the reduction identity for empty input.
+ * Complex outputs support sums only; extrema require an ordered scalar output.
+ */
+template <execution_space space, detail::reduction_t reduction, typename data_t, typename operation_t>
+auto transform_reduce(const data_t* data, index_t size, operation_t operation)
+  -> std::invoke_result_t<operation_t, data_t>
+{
+  using result_t = std::invoke_result_t<operation_t, data_t>;
+  static_assert(reduction == detail::reduction_t::sum || std::is_same_v<result_t, real_type_t<result_t>>,
+                "Transform extrema require a real scalar result");
+  if constexpr (space == execution_space::CUDA || space == execution_space::HIP)
+  {
+    if constexpr (!std::is_same_v<result_t, real_type_t<result_t>>)
+    {
+      // Reduce components separately because warp shuffles and atomics operate on real scalars.
+      const auto real_operation = [=] __boba_host_device__(data_t value) { return boba::real(operation(value)); };
+      const auto imag_operation = [=] __boba_host_device__(data_t value) { return boba::imag(operation(value)); };
+      return result_t{detail::reduction_driver<reduction>(data, size, real_operation),
+                      detail::reduction_driver<reduction>(data, size, imag_operation)};
+    }
+    else
+    {
+      // Use integer types supported by both GPU shuffle and atomic overloads.
+      using accumulator_t = std::conditional_t<std::is_integral_v<result_t>,
+        std::conditional_t<(sizeof(result_t) <= sizeof(int)),
+          std::conditional_t<std::is_signed_v<result_t>, int, unsigned int>,
+          std::conditional_t<std::is_signed_v<result_t>, long long, unsigned long long>>, result_t>;
+      if (size == 0)
+      {
+        return detail::reduction_identity<reduction, result_t>();
+      }
+      const auto scalar_operation = [=] __boba_host_device__(data_t value)
+      {
+        return static_cast<accumulator_t>(operation(value));
+      };
+      return static_cast<result_t>(detail::reduction_driver<reduction>(data, size, scalar_operation));
+    }
+  }
+  else
+  {
+    result_t result = detail::reduction_identity<reduction, result_t>();
+    for (index_t i = 0; i < size; ++i)
+    {
+      const result_t value = operation(data[i]);
+      if constexpr (reduction == detail::reduction_t::sum)
+      {
+        result += value;
+      }
+      else if constexpr (reduction == detail::reduction_t::min)
+      {
+        result = boba::min(result, value);
+      }
+      else
+      {
+        result = boba::max(result, value);
+      }
+    }
+    return result;
+  }
+}
+
 #if defined(BOBA_RAJA)
 //
 // sum
@@ -465,8 +533,8 @@ inline void sum_reduce(
 
 /**
  * @brief Sums all elements of a tensor-like object.
- * @tparam implementation CUDA implementation: 0 for CCCL/CUB, 1 for the manual kernel,
- *         or 2 for the RAJA reduction. Host inputs use a sequential loop.
+ * @tparam implementation CUDA implementation: 0 for CCCL/CUB, otherwise the manual kernel.
+ *         HIP inputs use the manual kernel; host inputs use a sequential loop.
  * @return Sum of all input values.
  */
 
@@ -475,45 +543,14 @@ auto unary_sum_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
 {
   constexpr execution_space space = tensorlike_t::get_space();
   using data_t = typename tensorlike_t::data_t;
-  constexpr bool use_cuda = boba_cuda_enabled() and (space == execution_space::CUDA);
-
-  if constexpr(use_cuda and (implementation == 0))
+  if constexpr (boba_cuda_enabled() && space == execution_space::CUDA && implementation == 0)
   {
     return detail::cuda_cccl_sum_reduce(tensorlike.data(), tensorlike.size());
   }
-  else if constexpr(use_cuda and (implementation == 1))
-  {
-    return detail::reduction_driver<detail::reduction_t::sum>(tensorlike.data(), tensorlike.size());
-  }
-  else if constexpr((space == default_execution_space) and (implementation == 2))
-  {
-    data_t sum_result = 0;
-    const data_t* data = tensorlike.data();
-    ::boba::sum_reduce<space>(sum_result, 0_z, tensorlike.size(), [=] __boba_host_device__(size_t i, boba::sum_reducer_operator<data_t>& _summation)
-    {
-      _summation += data[i];
-    });
-    return sum_result;
-  }
-  else if constexpr((space == default_execution_space) and (implementation == 2))
-  {
-    data_t sum_result = 0;
-    const data_t* data = tensorlike.data();
-    ::boba::sum_reduce<space>(sum_result, 0_z, tensorlike.size(), [=] __boba_host_device__(size_t i, boba::sum_reducer_operator<data_t>& _summation)
-    {
-      _summation += data[i];
-    });
-    return sum_result;
-  }
   else
   {
-    data_t sum = 0;
-    const auto* tensorlike_data = tensorlike.data();
-    for(index_t i = 0; i < tensorlike.size(); i++)
-    {
-      sum += tensorlike_data[i];
-    }
-    return sum;
+    return boba::transform_reduce<space, detail::reduction_t::sum>(
+      tensorlike.data(), tensorlike.size(), [] __boba_host_device__(data_t value) { return value; });
   }
 }
 
@@ -551,8 +588,8 @@ inline void max_reduce(
 
 /**
  * @brief Finds the maximum element of a tensor-like object.
- * @tparam implementation CUDA implementation: 0 for CCCL/CUB, 1 for the manual kernel,
- *         or 2 for the backend reducer. Host inputs use a sequential loop.
+ * @tparam implementation CUDA implementation: 0 for CCCL/CUB, otherwise the manual kernel.
+ *         HIP inputs use the manual kernel; host inputs use a sequential loop.
  * @return Maximum input value, or the lowest representable value for empty input.
  */
 template <int implementation = 0, typename tensorlike_t>
@@ -561,38 +598,14 @@ auto unary_max_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
   constexpr execution_space space = tensorlike_t::get_space();
   using data_t = typename tensorlike_t::data_t;
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "unary_max_reduce is disabled for complex data type");
-  constexpr bool use_cuda = boba_cuda_enabled() and (space == execution_space::CUDA);
-
-  if constexpr (use_cuda and (implementation == 0))
+  if constexpr (boba_cuda_enabled() && space == execution_space::CUDA && implementation == 0)
   {
     return detail::cuda_cccl_max_reduce(tensorlike.data(), tensorlike.size());
   }
-  else if constexpr (use_cuda and (implementation == 1))
-  {
-    return detail::reduction_driver<detail::reduction_t::max>(tensorlike.data(), tensorlike.size());
-  }
-  else if constexpr ((space == default_execution_space) and ((implementation == 2) or (space != host_space)))
-  {
-    data_t maximum = ::boba::lowest_value<data_t>();
-    const data_t* data = tensorlike.data();
-    ::boba::max_reduce<space>(maximum, 0_z, tensorlike.size(), [=] __boba_host_device__(index_t i, boba::max_reducer_operator<data_t>& local_maximum)
-    {
-      local_maximum.max(data[i]);
-    });
-    return maximum;
-  }
   else
   {
-    data_t maximum = ::boba::lowest_value<data_t>();
-    const data_t* data = tensorlike.data();
-    for (index_t i = 0; i < tensorlike.size(); ++i)
-    {
-      if (maximum < data[i])
-      {
-        maximum = data[i];
-      }
-    }
-    return maximum;
+    return boba::transform_reduce<space, detail::reduction_t::max>(
+      tensorlike.data(), tensorlike.size(), [] __boba_host_device__(data_t value) { return value; });
   }
 }
 
@@ -630,8 +643,8 @@ inline void min_reduce(
 
 /**
  * @brief Finds the minimum element of a tensor-like object.
- * @tparam implementation CUDA implementation: 0 for CCCL/CUB, 1 for the manual kernel,
- *         or 2 for the backend reducer. Host inputs use a sequential loop.
+ * @tparam implementation CUDA implementation: 0 for CCCL/CUB, otherwise the manual kernel.
+ *         HIP inputs use the manual kernel; host inputs use a sequential loop.
  * @return Minimum input value, or the highest representable value for empty input.
  */
 template <int implementation = 0, typename tensorlike_t>
@@ -640,38 +653,14 @@ auto unary_min_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
   constexpr execution_space space = tensorlike_t::get_space();
   using data_t = typename tensorlike_t::data_t;
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "unary_min_reduce is disabled for complex data type");
-  constexpr bool use_cuda = boba_cuda_enabled() and (space == execution_space::CUDA);
-
-  if constexpr (use_cuda and (implementation == 0))
+  if constexpr (boba_cuda_enabled() && space == execution_space::CUDA && implementation == 0)
   {
     return detail::cuda_cccl_min_reduce(tensorlike.data(), tensorlike.size());
   }
-  else if constexpr (use_cuda and (implementation == 1))
-  {
-    return detail::reduction_driver<detail::reduction_t::min>(tensorlike.data(), tensorlike.size());
-  }
-  else if constexpr ((space == default_execution_space) and ((implementation == 2) or (space != host_space)))
-  {
-    data_t minimum = ::boba::highest_value<data_t>();
-    const data_t* data = tensorlike.data();
-    ::boba::min_reduce<space>(minimum, 0_z, tensorlike.size(), [=] __boba_host_device__(index_t i, boba::min_reducer_operator<data_t>& local_minimum)
-    {
-      local_minimum.min(data[i]);
-    });
-    return minimum;
-  }
   else
   {
-    data_t minimum = ::boba::highest_value<data_t>();
-    const data_t* data = tensorlike.data();
-    for (index_t i = 0; i < tensorlike.size(); ++i)
-    {
-      if (data[i] < minimum)
-      {
-        minimum = data[i];
-      }
-    }
-    return minimum;
+    return boba::transform_reduce<space, detail::reduction_t::min>(
+      tensorlike.data(), tensorlike.size(), [] __boba_host_device__(data_t value) { return value; });
   }
 }
 
@@ -747,6 +736,7 @@ namespace reductions
 {
 /**
  * Sum all elements
+ * Uses manual CUDA/HIP transform-reduction kernels or a sequential CPU loop.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -758,18 +748,13 @@ namespace reductions
 template <execution_space space, typename data_t>
 data_t sum_reduce(const data_t* data, index_t size)
 {
-  data_t value{};
-
-  ::boba::sum_reduce<space>(value, index_t(0), size, [=] __boba_host_device__(index_t i, sum_reducer_operator<data_t> & local_value)
-  {
-    local_value += data[i];
-  });
-
-  return value;
+  return boba::transform_reduce<space, detail::reduction_t::sum>(
+    data, size, [] __boba_host_device__(data_t value) { return value; });
 }
 
 /**
  * Calculates the maximum element
+ * Uses manual CUDA/HIP transform-reduction kernels or a sequential CPU loop.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -782,24 +767,18 @@ template <execution_space space, typename data_t>
 data_t max_reduce(const data_t* data, index_t size)
 {
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "max_reduce is disabled for complex data type");
-
-  data_t value = ::boba::lowest_value<data_t>();
-
-  ::boba::max_reduce<space>(value, index_t(0), size, [=] __boba_host_device__(index_t i, max_reducer_operator<data_t> & local_value)
-  {
-    local_value.max(data[i]);
-  });
-
+  const auto reduced_value = boba::transform_reduce<space, detail::reduction_t::max>(
+    data, size, [] __boba_host_device__(data_t value) { return value; });
   if (size > 0 and not(std::is_same<data_t, size_t>::value))
   {
-    boba_assert_gt(value, ::boba::lowest_value<data_t>(), "Reduction failure");
+    boba_assert_gt(reduced_value, boba::lowest_value<data_t>(), "Reduction failure");
   }
-
-  return value;
+  return reduced_value;
 }
 
 /**
  * Calculates the maximum magnitude element
+ * Uses manual CUDA/HIP transform-reduction kernels or a sequential CPU loop.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -811,21 +790,13 @@ data_t max_reduce(const data_t* data, index_t size)
 template <execution_space space, typename data_t>
 real_type_t<data_t> max_abs_reduce(const data_t* data, index_t size)
 {
-  using real_data_t = real_type_t<data_t>;
-
-  auto value = ::boba::lowest_value<real_data_t>();
-  ::boba::max_reduce<space>(value, index_t(0), size, [=] __boba_host_device__(index_t i, max_reducer_operator<real_data_t> & local_max)
-  {
-    real_data_t local_value = ::boba::abs(data[i]);
-    local_max.max(local_value);
-  });
-
+  const auto reduced_value = boba::transform_reduce<space, detail::reduction_t::max>(
+    data, size, [] __boba_host_device__(data_t value) { return boba::abs(value); });
   if (size > 0 and not(std::is_same<data_t, size_t>::value))
   {
-    boba_assert_gt(value, ::boba::lowest_value<real_data_t>(), "Reduction failure");
+    boba_assert_gt(reduced_value, boba::lowest_value<real_type_t<data_t>>(), "Reduction failure");
   }
-
-  return value;
+  return reduced_value;
 }
 
 /**
@@ -892,6 +863,7 @@ std::pair<real_type_t<data_t>, index_t> max_abs_loc_reduce(const data_t* data, i
 
 /**
  * Calculates the minimum element of this tensor.
+ * Uses manual CUDA/HIP transform-reduction kernels or a sequential CPU loop.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -904,23 +876,18 @@ template <execution_space space, typename data_t>
 data_t min_reduce(const data_t* data, index_t size)
 {
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "min_reduce is disabled for complex data type");
-
-  auto value = ::boba::highest_value<data_t>();
-  ::boba::min_reduce<space>(value, index_t(0), size, [=] __boba_host_device__(index_t i, min_reducer_operator<data_t> & local_value)
-  {
-    local_value.min(data[i]);
-  });
-
+  const auto reduced_value = boba::transform_reduce<space, detail::reduction_t::min>(
+    data, size, [] __boba_host_device__(data_t value) { return value; });
   if (size > 0)
   {
-    boba_assert_lt(value, ::boba::highest_value<data_t>(), "Reduction failure");
+    boba_assert_lt(reduced_value, boba::highest_value<data_t>(), "Reduction failure");
   }
-
-  return value;
+  return reduced_value;
 }
 
 /**
  * Calculates the minimum of the absolute values of the elements.
+ * Uses manual CUDA/HIP transform-reduction kernels or a sequential CPU loop.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -932,22 +899,13 @@ data_t min_reduce(const data_t* data, index_t size)
 template <execution_space space, typename data_t>
 real_type_t<data_t> min_abs_reduce(const data_t* data, index_t size)
 {
-  using real_data_t = real_type_t<data_t>;
-
-  auto value = ::boba::highest_value<real_data_t>();
-
-  ::boba::min_reduce<space>(value, index_t(0), size, [=] __boba_host_device__(index_t i, min_reducer_operator<real_data_t> & local_min)
-  {
-    real_data_t local_value = ::boba::abs(data[i]);
-    local_min.min(local_value);
-  });
-
+  const auto reduced_value = boba::transform_reduce<space, detail::reduction_t::min>(
+    data, size, [] __boba_host_device__(data_t value) { return boba::abs(value); });
   if (size > 0)
   {
-    boba_assert_lt(value, ::boba::highest_value<real_data_t>(), "Reduction failure");
+    boba_assert_lt(reduced_value, boba::highest_value<real_type_t<data_t>>(), "Reduction failure");
   }
-
-  return value;
+  return reduced_value;
 }
 
 /**

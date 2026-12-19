@@ -12,7 +12,7 @@ if [[ ! -x "$exe" ]]; then
 fi
 
 mkdir -p "$(dirname "$csv_file")"
-printf 'N,repetitions,sum_reduce_backend,sum_reduce_ms,cuda_manual_ms,cub_transform_sum_ms,host_ms,raja_over_cuda_manual\n' > "$csv_file"
+printf 'N,repetitions,sum_reduce_backend,sum_reduce_ms,cuda_manual_ms,cub_transform_sum_ms,host_ms,sum_reduce_over_cuda_manual\n' > "$csv_file"
 
 for n in 100 1000 10000 100000 1000000 10000000 100000000 1000000000; do
   printf '\n===== N=%s =====\n' "$n"

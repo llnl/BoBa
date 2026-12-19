@@ -7,24 +7,21 @@
 namespace boba::detail
 {
 /**
- * @brief Check both scalar components so solver callbacks can report non-finite output.
+ * @brief Checks both scalar components so solver callbacks can report non-finite output.
+ * @param input Matrix whose real and imaginary components are checked.
+ * @return True if every component is finite.
  * This is a value check, not a norm check: forming a norm could overflow even
  * when individual entries are finite. An empty block is finite by convention.
  */
 template <typename data_t>
 bool eigensolver_all_finite(const Matrix<host_space, data_t>& input)
 {
-  const auto input_view = input.const_view();
-  size_t nonfinite = 0;
-  boba::sum_reduce<host_space>(nonfinite, index_t(0), input.size(), [=](index_t i, sum_reducer_operator<index_t>& count)
+  const auto nonfinite = [](data_t value)
   {
-    const auto value = input_view(i);
-    if (!std::isfinite(boba::real(value)) || !std::isfinite(boba::imag(value)))
-    {
-      count += 1;
-    }
-  });
-  return nonfinite == 0;
+    return static_cast<index_t>(!std::isfinite(boba::real(value)) || !std::isfinite(boba::imag(value)));
+  };
+  return boba::transform_reduce<host_space, detail::reduction_t::sum>(
+    input.const_data(), input.size(), nonfinite) == 0;
 }
 
 /**

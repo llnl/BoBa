@@ -1207,25 +1207,19 @@ struct Tensor
   }
 
   /**
-   * Counts the number of nonzero elements based on a tolerance, like MATLAB's nnz
+   * @brief Counts entries strictly greater than tolerance.
+   * @param tolerance Threshold for counting an entry.
+   * @return Number of entries satisfying value > tolerance (not an absolute-value comparison).
    */
 
   index_t number_nonzeros(const real_data_t tolerance = 1.0e-15) const
   {
-    auto this_data = this->const_data();
-
-    index_t value = 0;
-
-    ::boba::sum_reduce<space>(value, index_t(0), size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<index_t> & local_value)
-    {
-      if (this_data[i] > tolerance)
+    return boba::transform_reduce<space, detail::reduction_t::sum>(
+      this->const_data(), size(), [=] __boba_host_device__(data_t value)
       {
-        local_value += 1_z;
-      }
-    });
-
-    return value;
-  }
+        return static_cast<index_t>(value > tolerance);
+      });
+}
 
   /**
    * Computes the sparsity ratio consistent with matrix sparsity
