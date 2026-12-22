@@ -471,7 +471,6 @@ endif
 #--------------------------------------------------
 
 ifdef BOBA_UMPIRE
-	BOBA_ENABLE_CAMP=1
 	BOBA_ENABLE_FMT=1
 	UMPIRE_INC_DIR =${UMPIRE_INSTALL_DIR}/include
 	UMPIRE_LIB_DIR =${UMPIRE_INSTALL_DIR}/lib
@@ -479,21 +478,11 @@ ifdef BOBA_UMPIRE
 	INCLUDES := ${INCLUDES} -isystem ${UMPIRE_INC_DIR}
 	CXX_DEFINES := ${CXX_DEFINES} -DBOBA_UMPIRE
 	NAME_FLAG := ${NAME_FLAG}_ump
-
-endif
-
-#--------------------------------------------------
-
-ifdef BOBA_CAMP
-	BOBA_ENABLE_CAMP=1
-endif
-
-ifdef BOBA_ENABLE_CAMP
+	# Umpire's headers and library require CAMP.
 	CAMP_INC_DIR =${CAMP_INSTALL_DIR}/include
 	CAMP_LIB_DIR =${CAMP_INSTALL_DIR}/lib
 	LIBS := ${LIBS} -L${CAMP_LIB_DIR} -lcamp
 	INCLUDES := ${INCLUDES} -isystem ${CAMP_INC_DIR}
-	CXX_DEFINES := ${CXX_DEFINES} -DBOBA_ENABLE_CAMP
 endif
 
 #--------------------------------------------------

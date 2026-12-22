@@ -52,31 +52,15 @@ if (@BOBA_NEEDS_BLT_TPLS@)
 endif()
 
 #------------------------------------------------------------------------------
-# Camp
+# BLT targets
 #------------------------------------------------------------------------------
-#Camp performs a check on the BLT target
+# Load exported BLT targets before dependencies that reference them.
 set(BLT_TGTS "${CMAKE_CURRENT_LIST_DIR}/bltTargets.cmake")
 if(EXISTS "${BLT_TGTS}")
 include("${BLT_TGTS}")
 endif()
 unset(BLT_TGTS)
 
-if (NOT TARGET camp AND "@CAMP_FOUND@")
-  set(BOBA_CAMP_DIR "@camp_DIR@")
-  if(NOT camp_DIR)
-    set(camp_DIR ${BOBA_CAMP_DIR})
-  endif()
-
-  find_dependency(camp CONFIG NO_DEFAULT_PATH PATHS
-    ${camp_DIR}
-    ${camp_DIR}/lib/cmake/camp
-    ${BOBA_PREFIX_PATH}
-  )
-endif ()
-#------------------------------------------------------------------------------
-#------------------------------------------------------------------------------
-#------------------------------------------------------------------------------
-#------------------------------------------------------------------------------
 #------------------------------------------------------------------------------
 # Umpire
 #------------------------------------------------------------------------------

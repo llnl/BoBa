@@ -57,17 +57,16 @@ Additionally, we set a few compiler flags needed to build the test, in this case
 # BoBa CMake Export
 
 In the BoBa installation tree pointed to by `-DBOBA_DIR`, there are several files used to set up everything so that `find_package(BOBA ..)` will detect and bring in information on the third-party libraries (TPLs) used in the BoBa library. The TPLs involved in the export are listed in order of occurrence:
-1. camp [https://github.com/LLNL/camp]
-2. umpire [https://umpire.readthedocs.io/en/develop/]
-3. eigen [https://gitlab.com/libeigen/eigen]
-4. fmt [https://fmt.dev/latest/index.html]
-5. Caliper [https://software.llnl.gov/Caliper/]
-6. HDF5 [https://www.hdfgroup.org/solutions/hdf5/]
-7. hipblas [https://hipblas.readthedocs.io/en/latest/] (HIP only)
-8. hipsolver [https://hipsolver.readthedocs.io/en/latest/] (HIP only)
-9. rocblas [https://rocm.docs.amd.com/projects/rocBLAS/en/latest/] (HIP only)
-10. rocsolver [https://rocm.docs.amd.com/projects/rocSOLVER/en/latest/] (HIP only)
+1. umpire [https://umpire.readthedocs.io/en/develop/]
+2. eigen [https://gitlab.com/libeigen/eigen]
+3. fmt [https://fmt.dev/latest/index.html]
+4. Caliper [https://software.llnl.gov/Caliper/]
+5. HDF5 [https://www.hdfgroup.org/solutions/hdf5/]
+6. hipblas [https://hipblas.readthedocs.io/en/latest/] (HIP only)
+7. hipsolver [https://hipsolver.readthedocs.io/en/latest/] (HIP only)
+8. rocblas [https://rocm.docs.amd.com/projects/rocBLAS/en/latest/] (HIP only)
+9. rocsolver [https://rocm.docs.amd.com/projects/rocSOLVER/en/latest/] (HIP only)
 
-The export records the enabled dependency locations and calls `find_dependency()` for them. Clients may override their package directories. See [SetupBoBaThirdParty.cmake](../../cmake/SetupBoBaThirdParty.cmake).
+The export records the enabled dependency locations and calls `find_dependency()` for them. Umpire discovers CAMP through its own package. Clients may override their package directories. See [SetupBoBaThirdParty.cmake](../../cmake/SetupBoBaThirdParty.cmake).
 
 You can refer to [BOBA-config.cmake.in](../../share/boba/cmake/BOBA-config.cmake.in) which is used to build/populate the TPL export, along with a few other settings.

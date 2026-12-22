@@ -44,7 +44,6 @@
  ******************************************************************************
  */
 #cmakedefine BOBA_ENABLE_EIGEN
-#cmakedefine BOBA_ENABLE_CAMP
 #cmakedefine BOBA_ENABLE_FMT
 #cmakedefine BOBA_ENABLE_METAL
 #cmakedefine BOBA_ENABLE_UMPIRE

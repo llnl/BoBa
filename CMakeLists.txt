@@ -92,7 +92,6 @@ add_subdirectory(source)
 include(cmake/SetupBoBaConfig.cmake)
 
 set( boba_depends )
-blt_list_append( TO boba_depends ELEMENTS camp IF CAMP_FOUND )
 blt_list_append( TO boba_depends ELEMENTS fmt::fmt IF FMT_FOUND )
 blt_list_append( TO boba_depends ELEMENTS caliper IF CALIPER_FOUND )
 blt_list_append( TO boba_depends ELEMENTS ${BOBA_HDF5_TARGET} IF HDF5_FOUND )
@@ -212,13 +211,6 @@ endif()
 
 
 
-if(CAMP_FOUND AND NOT BOBA_EXTERNAL_CAMP)
-  list(APPEND boba_license_files
-    tpl/camp/LICENSE
-    tpl/camp/NOTICE
-    tpl/camp/LLVM_LICENSE)
-endif()
-
 if(EIGEN_FOUND AND NOT BOBA_EXTERNAL_EIGEN)
   list(APPEND boba_license_files
     tpl/eigen/COPYING.MPL2
@@ -267,11 +259,6 @@ if(CALIPER_FOUND AND NOT BOBA_EXTERNAL_CALIPER)
 endif()
 
 
-
-if(CAMP_FOUND AND NOT BOBA_EXTERNAL_CAMP)
-  list(APPEND boba_license_index_files
-    tpl/license/camp)
-endif()
 
 if(EIGEN_FOUND AND NOT BOBA_EXTERNAL_EIGEN)
   list(APPEND boba_license_index_files

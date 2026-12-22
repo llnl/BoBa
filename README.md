@@ -107,7 +107,7 @@ Third-party dependencies currently include:
 
 - BLT (BSD-3-Clause)
 - Caliper (BSD-3-Clause)
-- camp (BSD-3-Clause)
+- CAMP (BSD-3-Clause), required by Umpire
 - Eigen (MPL-2.0 with additional bundled notices)
 - fmt (MIT)
 - HDF5 (HDF5 license)

@@ -90,38 +90,6 @@ endif()
 if ((BOBA_ENABLE_UMPIRE) AND NOT FMT_FOUND)
     message(FATAL_ERROR "FMT_DIR is required if Umpire is enabled.")
 endif()
-#------------------------------------------------------------------------------
-# Camp
-#------------------------------------------------------------------------------
-if (BOBA_ENABLE_CAMP AND NOT CAMP_DIR)
-    message(FATAL_ERROR "CAMP_DIR is required when BOBA_ENABLE_CAMP is enabled.")
-endif()
-
-if (BOBA_ENABLE_CAMP)
-    if (NOT EXISTS "${CAMP_DIR}")
-        message(FATAL_ERROR "Given CAMP_DIR does not exist: ${CAMP_DIR}")
-    endif()
-
-    if (NOT IS_DIRECTORY "${CAMP_DIR}")
-        message(FATAL_ERROR "Given CAMP_DIR is not a directory: ${CAMP_DIR}")
-    endif()
-
-    find_package(camp REQUIRED PATHS ${CAMP_DIR})
-
-    message(STATUS "Checking for expected Camp target 'camp'")
-    if (NOT TARGET camp)
-        message(FATAL_ERROR "Camp failed to load: ${CAMP_DIR}")
-    else()
-        message(STATUS "Camp loaded: ${CAMP_DIR}")
-        set(CAMP_FOUND TRUE CACHE BOOL "" FORCE)
-    endif()
-
-    # Note: camp sets a compile feature that is not available on XL
-    set_target_properties(camp PROPERTIES INTERFACE_COMPILE_FEATURES "")
-else()
-    message(STATUS "Camp support is OFF")
-    set(CAMP_FOUND FALSE CACHE BOOL "" FORCE)
-endif()
 
 #------------------------------------------------------------------------------
 # UMPIRE
@@ -424,6 +392,7 @@ if( ${CMAKE_VERSION} VERSION_GREATER_EQUAL "3.13.0" )
 endif()
 list(APPEND _props INTERFACE_COMPILE_OPTIONS)
 
+# CAMP may be imported transitively by Umpire.
 foreach(_target camp umpire umpire_alloc Eigen3::Eigen caliper)
     if(TARGET ${_target})
 #        message(STATUS "Removing OpenMP Flags from target[${_target}]")

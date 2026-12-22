@@ -157,7 +157,6 @@ boba_cmake_options['BOBA_ENABLE_CALIPER'] = tpls['Caliper']['enable']
 boba_cmake_options['BOBA_ENABLE_HDF5'] = tpls['hdf5']['enable']
 boba_cmake_options['BOBA_ENABLE_UMPIRE'] = tpls['umpire']['enable']
 boba_cmake_options['BOBA_ENABLE_METAL'] = tpls['metal_cpp_compute']['enable']
-boba_cmake_options['BOBA_ENABLE_CAMP'] = tpls['camp']['enable']
 
 boba_cmake_options['BOBA_ENABLE_MPI'] = args.mpi
 boba_cmake_options['BOBA_CHECKPOINTS'] = args.checkpoints
@@ -262,7 +261,8 @@ check_external_tpl_cmake_dir('Caliper', args.CALIPER_DIR, tpl_cmake_dirs)
 check_external_tpl_cmake_dir('hdf5', args.HDF5_DIR, tpl_cmake_dirs)
 
 for tpl in tpl_cmake_dirs.keys():
-    cmake_data['libraries']['BOBA']['cmake'][f'BOBA_EXTERNAL_{tpl.upper()}'] = 'On'
+    if tpl != 'camp':
+        cmake_data['libraries']['BOBA']['cmake'][f'BOBA_EXTERNAL_{tpl.upper()}'] = 'On'
 
 if 'blt' in tpl_cmake_dirs:
     cmake_data['libraries']['blt']['cmake']['BLT_SOURCE_DIR'] = tpl_cmake_dirs['blt']['tpl_export_string']
@@ -274,7 +274,11 @@ if 'eigen' in tpl_cmake_dirs:
     cmake_data['libraries']['eigen']['cmake']['Eigen3_ROOT'] = tpl_cmake_dirs['eigen']['tpl_export_string']
 
 def build_tpl(cmake_dict, tpl, architecture):
+    """!Build/install tpl for architecture and resolve its dependency paths.
 
+    Updates cmake_dict and the shared export cache; CAMP is forwarded only to
+    TPLs that request it, such as Umpire.
+    """
     is_boba = (tpl == 'BOBA')
     source_only = tpl == 'blt'
     force = args.force or is_boba
@@ -296,7 +300,8 @@ def build_tpl(cmake_dict, tpl, architecture):
             tpl_dir_string = tpl_cmake_dirs[tpl]['tpl_dir_string']
             tpl_export_string = tpl_cmake_dirs[tpl]['tpl_export_string']
             reason = f'provided externally as {tpl_dir_string}={tpl_export_string}'
-            cmake_data['libraries']['BOBA']['cmake'][tpl_dir_string] = tpl_export_string
+            if tpl != 'camp':
+                cmake_data['libraries']['BOBA']['cmake'][tpl_dir_string] = tpl_export_string
             if tpl == 'blt':
                 print(f"tpl_dir_string = {tpl_dir_string}")
                 cmake_data['libraries']['blt']['cmake']['BLT_SOURCE_DIR'] = tpl_export_string
@@ -347,6 +352,8 @@ def build_tpl(cmake_dict, tpl, architecture):
     #
     if is_boba:
         for other_tpls in tpl_cmake_dirs.keys():
+            if other_tpls == 'camp':
+                continue
             tpl_dir_string = tpl_cmake_dirs[other_tpls]['tpl_dir_string']
             tpl_export_string = tpl_cmake_dirs[other_tpls]['tpl_export_string']
             cmake_dict['BOBA']['cmake'][tpl_dir_string] = tpl_export_string
