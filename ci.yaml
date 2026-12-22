@@ -17,6 +17,110 @@
     test_lobpcg_real_and_complex:
       skip: [cuda, hip]
 
+  test_dmrg_eig_general:
+    # Prescribed nonnormal spectra and invariant subspaces, with unequal component grids.
+    general_block_real:
+      skip: [cuda, hip]
+    general_block_one_site:
+      inputs: "--sites 1"
+      skip: [cuda, hip]
+    general_block_complex:
+      inputs: "--complex"
+      skip: [cuda, hip]
+    general_block_iterative:
+      inputs: "--iterative"
+      skip: [cuda, hip]
+    general_block_complex_iterative_one_site:
+      inputs: "--complex --iterative --sites 1"
+      skip: [cuda, hip]
+    general_block_largest_magnitude:
+      inputs: "--largest --iterative"
+      skip: [cuda, hip]
+    general_block_coo:
+      inputs: "--operator_format coo"
+      skip: [cuda, hip]
+    general_block_bcoo:
+      inputs: "--operator_format bcoo"
+      skip: [cuda, hip]
+    general_block_complex_coo_iterative:
+      inputs: "--operator_format coo --complex --iterative --sites 1"
+      skip: [cuda, hip]
+    general_block_complex_bcoo_iterative:
+      inputs: "--operator_format bcoo --complex --iterative"
+      skip: [cuda, hip]
+    general_block_complex_coo_largest:
+      inputs: "--operator_format coo --complex --largest --iterative"
+      skip: [cuda, hip]
+    general_block_coo_residual_truncation:
+      inputs: "--operator_format coo --iterative --residual_truncation"
+      skip: [cuda, hip]
+    general_block_complex_bcoo_residual_truncation:
+      inputs: "--operator_format bcoo --complex --iterative --sites 1 --residual_truncation"
+      skip: [cuda, hip]
+    general_scalar:
+      inputs: "--scalar"
+      skip: [cuda, hip]
+    general_scalar_complex:
+      inputs: "--scalar --complex --iterative --sites 1"
+      skip: [cuda, hip]
+    general_scalar_coo:
+      inputs: "--scalar --operator_format coo --iterative"
+      skip: [cuda, hip]
+    general_scalar_complex_bcoo:
+      inputs: "--scalar --operator_format bcoo --complex --iterative"
+      skip: [cuda, hip]
+    general_one_mode:
+      inputs: "--one_mode"
+      skip: [cuda, hip]
+    general_one_mode_coo:
+      inputs: "--operator_format coo --one_mode"
+      skip: [cuda, hip]
+    general_one_mode_bcoo:
+      inputs: "--operator_format bcoo --one_mode"
+      skip: [cuda, hip]
+    # A rank-nine analytic ground state forces adaptive TT ranks and backward sweeps.
+    general_known_rank9:
+      inputs: "--known_rank"
+      skip: [cuda, hip]
+    general_known_rank9_one_site:
+      inputs: "--known_rank --sites 1"
+      skip: [cuda, hip]
+    general_coo_known_rank9:
+      inputs: "--operator_format coo --known_rank"
+      skip: [cuda, hip]
+    general_bcoo_known_rank9:
+      inputs: "--operator_format bcoo --known_rank --seed 7319"
+      skip: [cuda, hip]
+    general_coo_known_rank9_one_site:
+      inputs: "--operator_format coo --known_rank --sites 1"
+      skip: [cuda, hip]
+    # Separate hard-rank, sweep, and local-iteration limits must report residual failure.
+    general_known_rank9_rank_cap:
+      inputs: "--known_rank --limit rank"
+      skip: [cuda, hip]
+    general_bcoo_known_rank9_rank_cap:
+      inputs: "--operator_format bcoo --known_rank --limit rank"
+      skip: [cuda, hip]
+    general_known_rank9_sweep_limit:
+      inputs: "--known_rank --limit sweep"
+      skip: [cuda, hip]
+    general_coo_local_iteration_limit:
+      inputs: "--operator_format coo --iterative --limit local"
+      skip: [cuda, hip]
+    # Empty rows/blocks, zero components/operators, malformed starts, and a defective Jordan TT.
+    general_initial_and_defective:
+      inputs: "--edge_cases"
+      skip: [cuda, hip]
+    general_coo_initial_and_defective:
+      inputs: "--operator_format coo --edge_cases"
+      skip: [cuda, hip]
+    general_bcoo_initial_and_defective:
+      inputs: "--operator_format bcoo --edge_cases"
+      skip: [cuda, hip]
+    general_schur_and_restarted_arnoldi:
+      inputs: "--local"
+      skip: [cuda, hip]
+
   test_dmrg_eig_block:
     block_eigen_scalar:
       inputs: "--states 1"

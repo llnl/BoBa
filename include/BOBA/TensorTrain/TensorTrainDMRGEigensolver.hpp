@@ -268,7 +268,7 @@ struct TensorTrainDMRGEigensolver
   }
 
 private:
-  template <typename>
+  template <typename, bool>
   friend struct TensorTrainDMRGEigensolverBlock;
 
   template <size_t dimension, typename operator_t, typename random_generator_t>

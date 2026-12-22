@@ -3,13 +3,15 @@
 
 #include "BOBA/TensorTrain/TensorTrainDMRGEigensolver.hpp"
 #include "BOBA/TensorTrain/TensorTrainEigenResultBlock.hpp"
+#include "BOBA/TensorTrain/TensorTrainGeneralEigenResultBlock.hpp"
+#include "BOBA/linear_algebra/KrylovSchur.hpp"
 #include "BOBA/blocks/BlockOperator.hpp"
 
 #if defined(BOBA_ENABLE_EIGEN) && !defined(BOBA_CUDA) && !defined(BOBA_HIP)
 namespace boba
 {
 /**
- * @brief Lowest eigenpairs of a Hermitian block TT operator on CPU/Eigen.
+ * @brief Shared block TT sweep engine; Hermitian by default, complex Schur based when hermitian=false.
  *
  * Components have independent mode sizes, TT ranks, and orthonormal surrounding
  * bases F_i. Every site solves the coupled problem H_ij=F_i^H*A_ij*F_j with
@@ -20,22 +22,32 @@ namespace boba
  * dense/COO/BCOO blocks are supported. Projected dense matrices are assembled in
  * column batches without creating dense operator cores, so
  * max_dense_operator_core_size is unnecessary for this solver.
- * Hermiticity, including A_ji=A_ij^H, is a caller precondition. Empty blocks mean
+ * In the default specialization, Hermiticity including A_ji=A_ij^H is a caller precondition. Empty blocks mean
  * zero. Rank and sweep limits can prevent convergence; inspect result.converged.
  * Residual convergence does not guarantee the globally lowest eigenvalues.
+ * The general specialization is used by TensorTrainDMRGGeneralEigensolverBlock;
+ * its shared states form an orthonormal Schur basis rather than orthogonal eigenvectors.
  */
-template <typename data_t>
+template <typename data_t, bool hermitian = true>
 struct TensorTrainDMRGEigensolverBlock : TensorTrainDMRGEigensolver<data_t>
 {
   using base_t = TensorTrainDMRGEigensolver<data_t>;
   using real_t = typename base_t::real_t;
   using matrix_t = typename base_t::matrix_t;
   using core_t = typename base_t::core_t;
+  template <size_t dimension>
+  using result_t = std::conditional_t<hermitian, TensorTrainEigenResultBlock<dimension, data_t>,
+                                     TensorTrainGeneralEigenResultBlock<dimension, data_t>>;
+  static_assert(hermitian || std::same_as<data_t, std::complex<real_t>>);
+  /// General specialization's eigenvalue order; unused by Hermitian solves.
+  EigenvalueTarget eigenvalue_target = EigenvalueTarget::smallest_real_part;
+  /// Maximum general local Arnoldi basis size; enlarged to number_eigenpairs+1 when needed.
+  size_t local_max_subspace_size = 32;
 
   /** @brief Solve from random component TTs; each component's sizes must be inferable from a nonempty block. */
   template <size_t dimension, typename random_generator_t>
     requires(std::uniform_random_bit_generator<random_generator_t>)
-  TensorTrainEigenResultBlock<dimension, data_t> solve(
+  result_t<dimension> solve(
     const BlockOperator<TensorTrainMatrix<dimension, host_space, data_t>>& a,
     random_generator_t& generator) const
   {
@@ -46,7 +58,7 @@ struct TensorTrainDMRGEigensolverBlock : TensorTrainDMRGEigensolver<data_t>
   /** @brief Solve with native sparse operator cores and random component TTs. */
   template <size_t dimension, typename sparse_core_t, typename random_generator_t>
     requires(std::uniform_random_bit_generator<random_generator_t>)
-  TensorTrainEigenResultBlock<dimension, data_t> solve(
+  result_t<dimension> solve(
     const BlockOperator<SparseTensorTrainMatrix<dimension, host_space, data_t, sparse_core_t>>& a,
     random_generator_t& generator) const
   {
@@ -63,7 +75,7 @@ struct TensorTrainDMRGEigensolverBlock : TensorTrainDMRGEigensolver<data_t>
     requires(std::uniform_random_bit_generator<random_generator_t> &&
              (std::same_as<operator_t, TensorTrainMatrix<dimension, host_space, data_t>> ||
               is_sparse_tensor_train_matrix<operator_t, dimension, host_space, data_t>::value))
-  TensorTrainEigenResultBlock<dimension, data_t> solve(
+  result_t<dimension> solve(
     const BlockOperator<operator_t>& a,
     const BlockVector<TensorTrain<dimension, host_space, data_t>>& initial,
     random_generator_t& generator) const
@@ -147,7 +159,7 @@ struct TensorTrainDMRGEigensolverBlock : TensorTrainDMRGEigensolver<data_t>
       }
     }
     BOBA_CALI_SWITCH("block_eigen_setup", "block_eigen_sweeps");
-    TensorTrainEigenResultBlock<dimension, data_t> result;
+    result_t<dimension> result;
     const size_t width = dimension == 1 ? 1 : this->sites_per_step;
     for (size_t sweep = 0; sweep < this->max_sweeps; ++sweep)
     {
@@ -176,6 +188,7 @@ struct TensorTrainDMRGEigensolverBlock : TensorTrainDMRGEigensolver<data_t>
   }
 
 private:
+  /** @brief Validate options, square block layout, component dimensions, and operator bond ranks. */
   template <size_t dimension, typename operator_t>
   void validate(const BlockOperator<operator_t>& a, const std::vector<Array<size_t, dimension>>& sizes) const
   {
@@ -187,6 +200,15 @@ private:
         this->truncation_tolerance < real_t(0) || !std::isfinite(this->resid_damp) || this->resid_damp < real_t(1))
     {
       throw std::invalid_argument("Invalid block DMRG options or operator layout");
+    }
+    if constexpr (!hermitian)
+    {
+      if (local_max_subspace_size == 0 ||
+          (eigenvalue_target != EigenvalueTarget::smallest_real_part &&
+           eigenvalue_target != EigenvalueTarget::largest_magnitude))
+      {
+        throw std::invalid_argument("Invalid general block DMRG target or subspace size");
+      }
     }
     size_t capacity = 0;
     for (const auto& modes : sizes)
@@ -238,8 +260,9 @@ private:
     }
   }
 
+  /** @brief Infer nonempty component dimensions and construct random starting TTs using caller randomness. */
   template <size_t dimension, typename operator_t, typename random_generator_t>
-  TensorTrainEigenResultBlock<dimension, data_t> solve_random(
+  result_t<dimension> solve_random(
     const BlockOperator<operator_t>& a, random_generator_t& generator) const
   {
     static_assert(dimension > 0);
@@ -276,6 +299,7 @@ private:
     return solve(a, initial, generator);
   }
 
+  /** @brief Return row offsets for concatenating component center matrices with equal state counts. */
   static std::vector<size_t> offsets(const std::vector<matrix_t>& centers)
   {
     std::vector<size_t> result(centers.size() + 1, 0);
@@ -286,6 +310,7 @@ private:
     return result;
   }
 
+  /** @brief Copy component centers into one vertically stacked coupled local coefficient matrix. */
   static matrix_t stack(const std::vector<matrix_t>& centers, const std::vector<size_t>& starts)
   {
     matrix_t result({starts.back(), centers.front().cols()});
@@ -296,6 +321,7 @@ private:
     return result;
   }
 
+  /** @brief Replace component centers with their row slices of the coupled coefficient matrix. */
   static void unstack(const matrix_t& center, const std::vector<size_t>& starts, std::vector<matrix_t>& centers)
   {
     for (size_t k = 0; k < centers.size(); ++k)
@@ -304,6 +330,7 @@ private:
     }
   }
 
+  /** @brief Apply all nonempty projected blocks to variable-width center batches without densifying TT cores. */
   template <size_t dimension, typename operator_t>
   static matrix_t apply_local(const BlockOperator<operator_t>& a,
                               const std::vector<std::array<core_t, dimension + 1>>& left,
@@ -338,8 +365,9 @@ private:
     return output;
   }
 
+  /** @brief Solve one coupled site window, split all component centers, and refresh directional environments. */
   template <size_t dimension, typename operator_t, typename random_generator_t>
-  void update(const BlockOperator<operator_t>& a, BlockVector<TensorTrain<dimension, host_space, data_t>>& x, std::vector<std::array<core_t, dimension + 1>>& left, std::vector<std::array<core_t, dimension + 1>>& right, std::vector<matrix_t>& centers, size_t i, size_t width, bool forward, TensorTrainEigenResultBlock<dimension, data_t>& result, random_generator_t& generator) const
+  void update(const BlockOperator<operator_t>& a, BlockVector<TensorTrain<dimension, host_space, data_t>>& x, std::vector<std::array<core_t, dimension + 1>>& left, std::vector<std::array<core_t, dimension + 1>>& right, std::vector<matrix_t>& centers, size_t i, size_t width, bool forward, result_t<dimension>& result, random_generator_t& generator) const
   {
     BOBA_CALI_BEGIN("block_eigen_merge");
     const size_t last = i + width - 1, b = this->number_eigenpairs;
@@ -370,13 +398,15 @@ private:
       throw std::invalid_argument("Block DMRG local space cannot hold the requested states");
     }
     result.max_local_size = std::max(result.max_local_size, center.rows());
+    /** @brief Apply the projected operator to all input columns and count local applications. */
     auto apply = [&](const matrix_t& input)
     {
       ++result.local_operator_applications;
       return apply_local<dimension>(a, left, right, starts, i, width, input);
     };
     BOBA_CALI_SWITCH("block_eigen_merge", "block_eigen_local_solve");
-    Vector<host_space, real_t> values;
+    Vector<host_space, std::conditional_t<hermitian, real_t, data_t>> values;
+    matrix_t form;
     if (center.rows() < this->max_direct_solve_size || center.rows() / b < 5)
     {
       BOBA_CALI_SWITCH("block_eigen_local_solve", "block_eigen_dense_assembly");
@@ -394,24 +424,48 @@ private:
         projected.replace_submatrix({0, center.rows()}, {first, first + count}, apply(columns));
       }
       BOBA_CALI_SWITCH("block_eigen_dense_assembly", "block_eigen_dense_eigen");
-      HermitianEigen<host_space, data_t> eig;
-      eig(projected);
-      center = eig.eigenvectors.get_submatrix({0, center.rows()}, {0, b});
-      values = eig.eigenvalues.get_subvector({0, b});
+      if constexpr (hermitian)
+      {
+        HermitianEigen<host_space, data_t> eig;
+        eig(projected);
+        center = eig.eigenvectors.get_submatrix({0, center.rows()}, {0, b});
+        values = eig.eigenvalues.get_subvector({0, b});
+      }
+      else
+      {
+        GeneralSchur<data_t> eig;
+        eig(projected, eigenvalue_target);
+        center = eig.schur_vectors.get_submatrix({0, center.rows()}, {0, b});
+        form = eig.schur_form.get_submatrix({0, b}, {0, b});
+        values = eig.eigenvalues.get_subvector({0, b});
+      }
       ++result.dense_local_solves;
       BOBA_CALI_SWITCH("block_eigen_dense_eigen", "block_eigen_local_solve");
     }
     else
     {
       BOBA_CALI_SWITCH("block_eigen_local_solve", "block_eigen_iterative");
-      LOBPCG<data_t> solver;
+      std::conditional_t<hermitian, LOBPCG<data_t>, KrylovSchur<data_t>> solver;
       solver.max_iterations = this->local_max_iterations;
       solver.tolerance_relative = this->convergence_tolerance / (std::sqrt(real_t(dimension)) * this->resid_damp);
       solver.tolerance_absolute = solver.tolerance_relative;
+      if constexpr (!hermitian)
+      {
+        solver.target = eigenvalue_target;
+        solver.max_subspace_size = local_max_subspace_size;
+      }
       auto local = solver.solve(apply, center);
       result.local_iterations += local.iterations;
       result.unconverged_local_solves += size_t(!local.converged);
-      center = std::move(local.eigenvectors);
+      if constexpr (hermitian)
+      {
+        center = std::move(local.eigenvectors);
+      }
+      else
+      {
+        center = std::move(local.schur_vectors);
+        form = std::move(local.schur_form);
+      }
       values = std::move(local.eigenvalues);
       ++result.iterative_local_solves;
       BOBA_CALI_SWITCH("block_eigen_iterative", "block_eigen_local_solve");
@@ -426,13 +480,26 @@ private:
     const real_t budget = this->truncation_tolerance * norm_frobenius(center) /
                           std::sqrt(real_t(dimension) * real_t(x.block_size));
     real_t residual_target = 0;
+    /** @brief Multiply state columns by eigenvalues or the triangular Schur form for residual truncation. */
+    auto scaled_center = [&](const matrix_t& input)
+    {
+      if constexpr (hermitian)
+      {
+        matrix_t scaled;
+        apply_as_diagonal_right(values, input, scaled);
+        return scaled;
+      }
+      else
+      {
+        return input * form;
+      }
+    };
     if (this->residual_truncation)
     {
-      matrix_t scaled;
-      apply_as_diagonal_right(values, center, scaled);
-      residual_target = this->resid_damp * std::max(norm_frobenius(apply(center) - scaled),
+      const real_t spectral_scale = hermitian ? norm_frobenius(values) : norm_frobenius(form);
+      residual_target = this->resid_damp * std::max(norm_frobenius(apply(center) - scaled_center(center)),
                                                     this->convergence_tolerance / std::sqrt(real_t(dimension) * real_t(x.block_size)) *
-                                                      std::max(real_t(1), norm_frobenius(values)));
+                                                      std::max(real_t(1), spectral_scale));
     }
     // Every split sees the same solved center; pair environments are refreshed
     // only after all component cores have been committed.
@@ -465,9 +532,7 @@ private:
           truncated.truncate(candidate);
           auto trial = center;
           trial.replace_submatrix({starts[k], starts[k + 1]}, {0, b}, this->restore_solution(truncated.reform_matrix(), split_left, split_right, forward));
-          matrix_t scaled;
-          apply_as_diagonal_right(values, trial, scaled);
-          if (norm_frobenius(apply(trial) - scaled) <= residual_target)
+          if (norm_frobenius(apply(trial) - scaled_center(trial)) <= residual_target)
           {
             rank = candidate;
             break;
@@ -550,8 +615,29 @@ private:
     BOBA_CALI_END("block_eigen_environments");
   }
 
+  /** @brief Construct ordinary TT states from the last-site coefficient columns, copying the shared frame. */
+  template <size_t dimension>
+  static std::vector<BlockVector<TensorTrain<dimension, host_space, data_t>>> make_vectors(
+    const BlockVector<TensorTrain<dimension, host_space, data_t>>& frame,
+    const std::vector<matrix_t>& centers)
+  {
+    std::vector<BlockVector<TensorTrain<dimension, host_space, data_t>>> vectors;
+    for (size_t state = 0; state < centers.front().cols(); ++state)
+    {
+      auto vector = frame;
+      for (size_t k = 0; k < frame.block_size; ++k)
+      {
+        vector(k).cores[dimension - 1] = reshape_from_matrix<3>(centers[k].extract_columns(state),
+          {frame(k).cores[dimension - 1].sizes(0), frame(k).sizes(dimension - 1), 1});
+      }
+      vectors.push_back(std::move(vector));
+    }
+    return vectors;
+  }
+
+  /** @brief Rotate the final center into eigenvectors or Schur vectors, then certify full TT residuals. */
   template <size_t dimension, typename operator_t>
-  void certify(const BlockOperator<operator_t>& a, const BlockVector<TensorTrain<dimension, host_space, data_t>>& x, const std::vector<std::array<core_t, dimension + 1>>& left, const std::vector<std::array<core_t, dimension + 1>>& right, std::vector<matrix_t>& centers, TensorTrainEigenResultBlock<dimension, data_t>& result) const
+  void certify(const BlockOperator<operator_t>& a, const BlockVector<TensorTrain<dimension, host_space, data_t>>& x, const std::vector<std::array<core_t, dimension + 1>>& left, const std::vector<std::array<core_t, dimension + 1>>& right, std::vector<matrix_t>& centers, result_t<dimension>& result) const
   {
     BOBA_CALI_BEGIN("block_eigen_certify_ritz");
     const auto starts = offsets(centers);
@@ -561,24 +647,34 @@ private:
       throw std::runtime_error("Block DMRG truncation lost independent states; increase the rank cap or tighten truncation");
     }
     const auto image = apply_local<dimension>(a, left, right, starts, dimension - 1, 1, basis);
-    HermitianEigen<host_space, data_t> eig;
-    eig(basis.conjugate_transpose() * image);
-    unstack(basis * eig.eigenvectors, starts, centers);
-    result.eigenvalues = std::move(eig.eigenvalues);
+    if constexpr (hermitian)
+    {
+      HermitianEigen<host_space, data_t> eig;
+      eig(basis.conjugate_transpose() * image);
+      unstack(basis * eig.eigenvectors, starts, centers);
+      result.eigenvalues = std::move(eig.eigenvalues);
+      result.eigenvectors = make_vectors(x, centers);
+    }
+    else
+    {
+      GeneralSchur<data_t> eig;
+      eig(basis.conjugate_transpose() * image, eigenvalue_target);
+      unstack(basis * eig.schur_vectors, starts, centers);
+      result.schur_form = eig.schur_form;
+      result.eigenvalues = eig.eigenvalues;
+      result.schur_vectors = make_vectors(x, centers);
+      auto eigen_centers = centers;
+      unstack(basis * eig.eigenvectors(), starts, eigen_centers);
+      result.eigenvectors = make_vectors(x, eigen_centers);
+    }
     result.residuals.resize({this->number_eigenpairs});
     auto residuals = result.residuals.view();
     const auto values = result.eigenvalues.const_view();
-    result.eigenvectors.clear();
     result.converged = true;
     BOBA_CALI_SWITCH("block_eigen_certify_ritz", "block_eigen_certify_residuals");
     for (size_t state = 0; state < this->number_eigenpairs; ++state)
     {
-      auto vector = x;
-      for (size_t k = 0; k < x.block_size; ++k)
-      {
-        vector(k).cores[dimension - 1] = reshape_from_matrix<3>(centers[k].extract_columns(state),
-                                                                {x(k).cores[dimension - 1].sizes(0), x(k).sizes(dimension - 1), 1});
-      }
+      const auto& vector = result.eigenvectors[state];
       real_t residual_squared = 0;
       for (size_t row = 0; row < x.block_size; ++row)
       {
@@ -596,9 +692,48 @@ private:
       const real_t error = std::sqrt(residual_squared) / std::max(real_t(1), std::abs(values(state)));
       residuals(state) = error;
       result.converged = result.converged && std::isfinite(error) && error <= this->convergence_tolerance;
-      result.eigenvectors.push_back(std::move(vector));
+    }
+    if constexpr (!hermitian)
+    {
+      certify_subspace(a, result);
+      result.converged = result.converged && result.subspace_converged;
     }
     BOBA_CALI_END("block_eigen_certify_residuals");
+  }
+
+  /** @brief Certify A*X-X*T with native full TT matvecs and robust TT norms over all components and states. */
+  template <size_t dimension, typename operator_t>
+  void certify_subspace(const BlockOperator<operator_t>& a,
+                        TensorTrainGeneralEigenResultBlock<dimension, data_t>& result) const
+  {
+    const auto form = result.schur_form.const_view();
+    real_t error_squared = 0;
+    for (size_t state = 0; state < this->number_eigenpairs; ++state)
+    {
+      for (size_t row = 0; row < a.block_rows; ++row)
+      {
+        auto residual = result.schur_vectors[state](row) * data_t(-form({state, state}));
+        for (size_t source = 0; source < this->number_eigenpairs; ++source)
+        {
+          if (source != state)
+          {
+            residual -= result.schur_vectors[source](row) * form({source, state});
+          }
+        }
+        for (size_t col = 0; col < a.block_cols; ++col)
+        {
+          if (a({row, col}).get_number_elements() > 0)
+          {
+            residual += a({row, col}) * result.schur_vectors[state](col);
+          }
+        }
+        const real_t norm = norm_frobenius(residual);
+        error_squared += norm * norm;
+      }
+    }
+    result.subspace_residual = std::sqrt(error_squared) / std::max(real_t(1), norm_frobenius(result.schur_form));
+    result.subspace_converged = std::isfinite(result.subspace_residual) &&
+                               result.subspace_residual <= this->convergence_tolerance;
   }
 };
 } // namespace boba
