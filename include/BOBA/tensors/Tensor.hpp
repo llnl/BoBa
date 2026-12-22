@@ -1194,11 +1194,12 @@ struct Tensor
 
   /**
    * Calculates the minimum element of this Tensor and the corresponding long index.
+   * @return Minimum and its smallest tied index; highest value and index zero for an empty tensor.
    */
 
   std::pair<data_t, index_t> min_loc_reduce() const
   {
-    return reductions::min_loc_reduce(min_loc_reduce(), size());
+    return reductions::min_loc_reduce<space>(const_data(), size());
   }
 
   /**

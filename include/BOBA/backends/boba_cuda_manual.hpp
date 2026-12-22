@@ -518,6 +518,113 @@ inline std::invoke_result_t<operation_t, data_t> reduction_driver(const data_t* 
 #endif
 }
 
+/**
+ * @brief Keeps an extremum and its original index together during manual reductions.
+ * @tparam T Real arithmetic value type.
+ * @tparam find_max True selects argmax; false selects argmin. Ties select the smallest index.
+ * The highest index marks an unused lane; NaN candidates are ignored.
+ */
+template <typename T, bool find_max>
+struct ReductionLocation
+{
+  using value_type = T;
+  static constexpr size_t count = 1;
+  T value;
+  index_t index;
+
+  /** @brief Returns an unused candidate with the extremum identity and highest index. */
+  template <typename U>
+  __boba_host_device__ static ReductionLocation<U, find_max> identity()
+  {
+    return {find_max ? boba::lowest_value<U>() : boba::highest_value<U>(), boba::highest_value<index_t>()};
+  }
+
+  /** @brief Combines a valid candidate into an accumulator, ignoring NaNs and breaking ties by smallest index. */
+  __boba_host_device__ static void combine_value(ReductionLocation& accumulator, const ReductionLocation& candidate)
+  {
+    if (candidate.index == boba::highest_value<index_t>())
+    {
+      return;
+    }
+    if constexpr (std::is_floating_point_v<T>)
+    {
+      if (boba::isnan(static_cast<double>(candidate.value)))
+      {
+        return;
+      }
+    }
+    const bool better = find_max ? accumulator.value < candidate.value : candidate.value < accumulator.value;
+    const bool tied = !(candidate.value < accumulator.value) && !(accumulator.value < candidate.value);
+    if (accumulator.index == boba::highest_value<index_t>() || better || (tied && candidate.index < accumulator.index))
+    {
+      accumulator = candidate;
+    }
+  }
+
+  /** @brief Combines one value/index pair; the index sequence adapts the shared two-phase kernel interface. */
+  template <size_t... indices>
+  __boba_host_device__ static void combine(ReductionLocation& accumulator, const ReductionLocation& candidate,
+                                         std::index_sequence<indices...>)
+  {
+    combine_value(accumulator, candidate);
+  }
+
+#if defined(BOBA_CUDA) || defined(BOBA_HIP)
+  /** @brief Reduces value/index pairs across a full warp or wavefront; lane zero receives the winner. */
+  __device__ static ReductionLocation warp(ReductionLocation candidate)
+  {
+    using shuffle_t = std::conditional_t<std::is_integral_v<T>,
+      std::conditional_t<(sizeof(T) <= sizeof(int)),
+        std::conditional_t<std::is_signed_v<T>, int, unsigned int>,
+        std::conditional_t<std::is_signed_v<T>, long long, unsigned long long>>, T>;
+    for (int offset = warpSize / 2; offset > 0; offset /= 2)
+    {
+#ifdef BOBA_CUDA
+      const auto other_value = __shfl_down_sync(0xffffffffu, static_cast<shuffle_t>(candidate.value), offset);
+      const auto other_index = __shfl_down_sync(0xffffffffu, static_cast<unsigned long long>(candidate.index), offset);
+#else
+      const auto other_value = __shfl_down(static_cast<shuffle_t>(candidate.value), offset);
+      const auto other_index = __shfl_down(static_cast<unsigned long long>(candidate.index), offset);
+#endif
+      combine_value(candidate, {static_cast<T>(other_value), static_cast<index_t>(other_index)});
+    }
+    return candidate;
+  }
+
+  /**
+   * @brief Reduces full warps, then their shared-memory partials; thread zero receives the block winner.
+   * All threads participate; block size is a multiple of warpSize with at most 32 warps.
+   */
+  template <size_t... indices>
+  __device__ static ReductionLocation block(ReductionLocation candidate, std::index_sequence<indices...>)
+  {
+    __shared__ T values[32];
+    __shared__ index_t locations[32];
+    const auto lane = threadIdx.x % static_cast<unsigned int>(warpSize);
+    const auto warp_id = threadIdx.x / static_cast<unsigned int>(warpSize);
+    const auto warp_result = warp(candidate);
+    if (lane == 0)
+    {
+      values[warp_id] = warp_result.value;
+      locations[warp_id] = warp_result.index;
+    }
+    __syncthreads();
+    auto result = identity<T>();
+    if (warp_id == 0)
+    {
+      const auto warps = blockDim.x / static_cast<unsigned int>(warpSize);
+      if (lane < warps)
+      {
+        result = {values[lane], locations[lane]};
+      }
+      result = warp(result);
+    }
+    __syncthreads();
+    return result;
+  }
+#endif
+};
+
 /** @brief Componentwise identities and combinations for a compile-time list of scalar reductions. */
 template <reduction_t... reductions>
 struct multi_reduction_operations
@@ -588,9 +695,10 @@ struct multi_reduction_operations
 /**
  * @brief Phase one: maps equal-length input arrays once per index and writes one partial array per block.
  * All pointers address device memory; operation returns one scalar per operation in operations_t.
+ * With indexed=true, operation receives the original index before the loaded input values.
  * Launch with 512 threads per block, compatible with CUDA warps and HIP wavefronts.
  */
-template <typename operations_t, typename result_t, typename operation_t, typename... data_t>
+template <bool indexed, typename operations_t, typename result_t, typename operation_t, typename... data_t>
 __global__ void multi_reduce_workspace(index_t size, result_t* workspace, operation_t operation, const data_t*... data)
 {
   using scalar_t = typename result_t::value_type;
@@ -598,7 +706,14 @@ __global__ void multi_reduce_workspace(index_t size, result_t* workspace, operat
   const index_t stride = static_cast<index_t>(blockDim.x) * gridDim.x;
   for (index_t i = static_cast<index_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < size; i += stride)
   {
-    operations_t::combine(partial, operation(data[i]...), std::make_index_sequence<operations_t::count>{});
+    if constexpr (indexed)
+    {
+      operations_t::combine(partial, operation(i, data[i]...), std::make_index_sequence<operations_t::count>{});
+    }
+    else
+    {
+      operations_t::combine(partial, operation(data[i]...), std::make_index_sequence<operations_t::count>{});
+    }
   }
   const auto reduced = operations_t::block(partial, std::make_index_sequence<operations_t::count>{});
   if (threadIdx.x == 0)
@@ -632,6 +747,7 @@ __global__ void multi_reduce_final(index_t blocks, const result_t* workspace, re
  * @brief Reduces equal-length device arrays into block partials, then final values using two kernels.
  * @tparam space CUDA or HIP execution space matching this build.
  * @tparam operations_t Compile-time component reduction operations.
+ * @tparam indexed Whether operation receives the original index before input values.
  * @param size Nonzero common array length.
  * @param blocks Workspace block count, between one and reduction_block_size.
  * @param threads Threads per block; must be 512 to match the kernel contracts.
@@ -639,11 +755,13 @@ __global__ void multi_reduce_final(index_t blocks, const result_t* workspace, re
  * @param data Device input arrays, each containing size elements.
  * @return Final reduction array copied to the host after both phases complete.
  */
-template <execution_space space, typename operations_t, typename operation_t, typename... data_t>
+template <execution_space space, typename operations_t, bool indexed = false, typename operation_t, typename... data_t>
 auto multi_reduction_driver(index_t size, index_t blocks, index_t threads, operation_t operation, const data_t*... data)
-  -> std::invoke_result_t<operation_t, data_t...>
+  -> typename std::conditional_t<indexed, std::invoke_result<operation_t, index_t, data_t...>,
+                                std::invoke_result<operation_t, data_t...>>::type
 {
-  using result_t = std::invoke_result_t<operation_t, data_t...>;
+  using result_t = typename std::conditional_t<indexed, std::invoke_result<operation_t, index_t, data_t...>,
+                                             std::invoke_result<operation_t, data_t...>>::type;
   using scalar_t = typename result_t::value_type;
   auto result = operations_t::template identity<scalar_t>();
   static_assert((std::is_integral_v<scalar_t> && sizeof(scalar_t) <= sizeof(unsigned long long)) ||
@@ -656,7 +774,7 @@ auto multi_reduction_driver(index_t size, index_t blocks, index_t threads, opera
   result_t* device_result = workspace + blocks;
   void* arguments[] = {&size, &workspace, &operation, &data...};
   cuda_assert(cudaLaunchKernel(
-    reinterpret_cast<const void*>(multi_reduce_workspace<operations_t, result_t, operation_t, data_t...>),
+    reinterpret_cast<const void*>(multi_reduce_workspace<indexed, operations_t, result_t, operation_t, data_t...>),
     dim3(static_cast<unsigned int>(blocks)), dim3(static_cast<unsigned int>(threads)), arguments, 0, 0));
   auto workspace_blocks = blocks;
   void* final_arguments[] = {&workspace_blocks, &workspace, &device_result};
@@ -670,7 +788,7 @@ auto multi_reduction_driver(index_t size, index_t blocks, index_t threads, opera
   result_t* workspace = nullptr;
   hip_assert(hipMalloc(reinterpret_cast<void**>(&workspace), (blocks + 1) * sizeof(result_t)));
   result_t* device_result = workspace + blocks;
-  hipLaunchKernelGGL((multi_reduce_workspace<operations_t, result_t, operation_t, data_t...>),
+  hipLaunchKernelGGL((multi_reduce_workspace<indexed, operations_t, result_t, operation_t, data_t...>),
     dim3(static_cast<unsigned int>(blocks)), dim3(static_cast<unsigned int>(threads)),
     0, 0, size, workspace, operation, data...);
   hip_assert(hipGetLastError());

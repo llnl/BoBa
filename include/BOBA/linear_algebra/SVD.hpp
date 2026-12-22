@@ -180,6 +180,8 @@ struct SVD
 
   /**
    * \brief Discards singular values below the configured significance thresholds.
+   * Keeps through the last value satisfying both strict thresholds, bounded by max_kept_singular_values.
+   * Preserves the existing minimum retained count of one when no candidate qualifies.
    */
   void truncate_singular_values()
   {
@@ -191,7 +193,7 @@ struct SVD
       num_values_upper_bound = ::boba::min(num_values_upper_bound, max_kept_singular_values);
     }
 
-    auto singular_values_view = S.const_view();
+    const auto* singular_values = S.const_data();
     // TODO<org> change tolerance_relative to m_tolerance_relative
     real_data_t _tolerance_relative = tolerance_relative;
     real_data_t _tolerance_absolute = tolerance_absolute;
@@ -200,19 +202,13 @@ struct SVD
     // Search for the largest index among significant singular values
     // Uses a reduction loop
     //
-    auto last_significant_value_index = 0_z;
-
-    ::boba::max_reduce<space>(last_significant_value_index, index_t(0), num_values_upper_bound, [=] __boba_host_device__(size_t index, max_reducer_operator<size_t>& local_last_significant_value_index)
-    {
-      auto max_sigma = singular_values_view({0});
-      auto sigma = singular_values_view({index});
-      bool relative_check = sigma > _tolerance_relative * max_sigma;
-      bool absolute_check = sigma > _tolerance_absolute;
-      if (relative_check and absolute_check)
+    const auto [last_significant_value_index] = boba::multi_transform_reduce_indexed<space, detail::reduction_t::max>(
+      num_values_upper_bound, [=] __boba_host_device__(index_t index, real_data_t sigma)
       {
-        local_last_significant_value_index.max(index);
-      }
-    });
+        const bool relative_check = sigma > _tolerance_relative * singular_values[0];
+        const bool absolute_check = sigma > _tolerance_absolute;
+        return Array<index_t, 1>{{relative_check && absolute_check ? index : index_t{0}}};
+      }, singular_values);
     checkpoint();
     significant_singular_values = last_significant_value_index + 1;
 

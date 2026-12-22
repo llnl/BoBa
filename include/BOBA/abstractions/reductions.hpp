@@ -373,6 +373,103 @@ auto multi_transform_reduce(index_t size, operation_t operation, const data_t*..
   return result;
 }
 
+namespace detail
+{
+
+/**
+ * @brief Runs an index-aware map through workspace and final reductions in the selected execution space.
+ * @param size Common input length; zero returns operations_t's identity without calling operation.
+ * @param operation Pure map accepting the index followed by the loaded array values.
+ * @param data Zero or more equal-length arrays accessible in space.
+ * @return Combined map outputs on the host; GPU inputs use the shared two-kernel driver.
+ */
+template <execution_space space, typename operations_t, typename operation_t, typename... data_t>
+auto indexed_reduction(index_t size, operation_t operation, const data_t*... data)
+  -> std::invoke_result_t<operation_t, index_t, data_t...>
+{
+  using result_t = std::invoke_result_t<operation_t, index_t, data_t...>;
+  auto result = operations_t::template identity<typename result_t::value_type>();
+  if (size == 0)
+  {
+    return result;
+  }
+  constexpr index_t threads = 512;
+  const index_t blocks = boba::min(index_t(1) + (size - 1) / threads, static_cast<index_t>(reduction_block_size));
+  if constexpr (space == host_space)
+  {
+    std::vector<result_t> workspace(blocks, result);
+    for (index_t i = 0; i < size; ++i)
+    {
+      operations_t::combine(workspace[(i / threads) % blocks], operation(i, data[i]...),
+                            std::make_index_sequence<operations_t::count>{});
+    }
+    for (const auto& partial : workspace)
+    {
+      operations_t::combine(result, partial, std::make_index_sequence<operations_t::count>{});
+    }
+    return result;
+  }
+  else
+  {
+    return multi_reduction_driver<space, operations_t, true>(size, blocks, threads, operation, data...);
+  }
+}
+
+} // namespace detail
+
+/**
+ * @brief Maps the original index and equal-length array values to multiple scalar reductions in two phases.
+ * @tparam reductions One sum/min/max operation per boba::Array output component.
+ * @param size Common input length; zero returns identities without invoking operation.
+ * @param operation Pure map called as operation(i, data0[i], ...), device-callable on GPUs.
+ * @param data Zero or more contiguous arrays in space; captured device views may be used for indirect access.
+ * @return Host array of reduced values in template argument order.
+ * Scalar types and numerical constraints match multi_transform_reduce; no index array is allocated.
+ */
+template <execution_space space, detail::reduction_t... reductions, typename operation_t, typename... data_t>
+auto multi_transform_reduce_indexed(index_t size, operation_t operation, const data_t*... data)
+  -> std::invoke_result_t<operation_t, index_t, data_t...>
+{
+  using result_t = std::invoke_result_t<operation_t, index_t, data_t...>;
+  using scalar_t = typename result_t::value_type;
+  static_assert(sizeof...(reductions) > 0, "At least one reduction is required");
+  static_assert(((reductions == detail::reduction_t::sum || reductions == detail::reduction_t::min ||
+                 reductions == detail::reduction_t::max) && ...), "Unsupported reduction operation");
+  static_assert(std::is_same_v<result_t, Array<scalar_t, sizeof...(reductions)>>,
+                "The lambda must return boba::Array with one element per reduction");
+  static_assert(std::is_arithmetic_v<scalar_t> && !std::is_same_v<scalar_t, bool>,
+                "Reduction outputs must use a real arithmetic scalar type other than bool");
+  return detail::indexed_reduction<space, detail::multi_reduction_operations<reductions...>>(size, operation, data...);
+}
+
+/**
+ * @brief Finds a transformed minimum or maximum and its original index using two-phase manual reductions.
+ * @tparam reduction min selects argmin; max selects argmax.
+ * @param size Common input length; zero returns the extremum identity and index zero.
+ * @param operation Pure real scalar map called as operation(i, data0[i], ...), device-callable on GPUs.
+ * @param data Zero or more contiguous input arrays accessible in space.
+ * @return Host pair of extremum and original index; ties select the smallest index and NaNs are ignored.
+ * If all candidates are NaN, returns the identity and index zero. GPU output types match transform_reduce.
+ */
+template <execution_space space, detail::reduction_t reduction, typename operation_t, typename... data_t>
+auto arg_transform_reduce(index_t size, operation_t operation, const data_t*... data)
+  -> std::pair<std::invoke_result_t<operation_t, index_t, data_t...>, index_t>
+{
+  static_assert(reduction == detail::reduction_t::min || reduction == detail::reduction_t::max,
+                "Location reductions support min or max only");
+  using scalar_t = std::invoke_result_t<operation_t, index_t, data_t...>;
+  static_assert(std::is_arithmetic_v<scalar_t> && !std::is_same_v<scalar_t, bool>,
+                "Location reductions require a real arithmetic output other than bool");
+  using location_t = detail::ReductionLocation<scalar_t, reduction == detail::reduction_t::max>;
+  /** @brief Attaches the original input index to each transformed value; no side effects. */
+  const auto located_operation = [=] __boba_host_device__(index_t i, data_t... values)
+  {
+    return location_t{operation(i, values...), i};
+  };
+  const auto [value, index] = detail::indexed_reduction<space, location_t>(size, located_operation, data...);
+  return {value, index == boba::highest_value<index_t>() ? index_t{0} : index};
+}
+
 #if defined(BOBA_RAJA)
 //
 // sum
@@ -862,6 +959,7 @@ real_type_t<data_t> max_abs_reduce(const data_t* data, index_t size)
 
 /**
  * Calculates the maximum element and the corresponding long index.
+ * Ties select the smallest index; empty input returns the lowest value and index zero.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -875,24 +973,13 @@ std::pair<data_t, index_t> max_loc_reduce(const data_t* data, index_t size)
 {
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "max_loc_reduce is disabled for complex data type");
 
-  auto maximum = ::boba::lowest_value<data_t>();
-  auto maximum_index = index_t(0);
-
-  ::boba::max_loc_reduce<space>(maximum, maximum_index, index_t(0), size, [=] __boba_host_device__(::boba::reducer_index_t i, ::boba::max_loc_reducer_operator<data_t> & local_maxloc)
-  {
-    local_maxloc.maxloc(data[i], i);
-  });
-
-  if (size > 0 and not(std::is_same<data_t, size_t>::value))
-  {
-    boba_assert_gt(maximum, ::boba::lowest_value<data_t>(), "Reduction failure");
-  }
-
-  return std::make_pair(maximum, maximum_index);
+  return boba::arg_transform_reduce<space, detail::reduction_t::max>(size,
+    [] __boba_host_device__(index_t, data_t value) { return value; }, data);
 }
 
 /**
  * Calculates the maximum absolute value element and the corresponding long index.
+ * Ties select the smallest index; empty input returns the lowest real value and index zero.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -904,22 +991,8 @@ std::pair<data_t, index_t> max_loc_reduce(const data_t* data, index_t size)
 template <execution_space space, typename data_t>
 std::pair<real_type_t<data_t>, index_t> max_abs_loc_reduce(const data_t* data, index_t size)
 {
-  using real_data_t = real_type_t<data_t>;
-
-  real_data_t maximum = ::boba::lowest_value<real_data_t>();
-  index_t maximum_index = 0;
-
-  ::boba::max_loc_reduce<space>(maximum, maximum_index, index_t(0), size, [=] __boba_host_device__(::boba::reducer_index_t i, max_loc_reducer_operator<real_data_t> & local_maxloc)
-  {
-    local_maxloc.maxloc(::boba::abs(data[i]), i);
-  });
-
-  if (size > 0 and not(std::is_same<data_t, size_t>::value))
-  {
-    boba_assert_gt(maximum, ::boba::lowest_value<real_data_t>(), "Reduction failure");
-  }
-
-  return std::make_pair(maximum, maximum_index);
+  return boba::arg_transform_reduce<space, detail::reduction_t::max>(size,
+    [] __boba_host_device__(index_t, data_t value) { return boba::abs(value); }, data);
 }
 
 /**
@@ -971,6 +1044,7 @@ real_type_t<data_t> min_abs_reduce(const data_t* data, index_t size)
 
 /**
  * Calculates the minimum element and the corresponding long index.
+ * Ties select the smallest index; empty input returns the highest value and index zero.
  * @tparam space Execution space.
  * @tparam data_t Value type.
  * @tparam index_t Index type.
@@ -984,20 +1058,8 @@ std::pair<data_t, index_t> min_loc_reduce(const data_t* data, index_t size)
 {
   static_assert(std::is_same_v<data_t, real_type_t<data_t>>, "min_loc_reduce is disabled for complex type");
 
-  data_t minimum = ::boba::highest_value<data_t>();
-  index_t minimum_index = 0;
-
-  ::boba::min_loc_reduce<space>(minimum, minimum_index, 0, size, [=] __boba_host_device__(::boba::reducer_index_t i, ::boba::min_loc_reducer_operator<data_t> & local_minloc)
-  {
-    local_minloc.minloc(data[i], i);
-  });
-
-  if (size > 0)
-  {
-    boba_assert_lt(minimum, ::boba::highest_value<data_t>(), "Reduction failure");
-  }
-
-  return std::make_pair(minimum, minimum_index);
+  return boba::arg_transform_reduce<space, detail::reduction_t::min>(size,
+    [] __boba_host_device__(index_t, data_t value) { return value; }, data);
 }
 } // namespace reductions
 } // namespace boba

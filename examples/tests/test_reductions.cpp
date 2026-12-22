@@ -4,6 +4,7 @@
 
 #include <fstream>
 #include <iomanip>
+#include <limits>
 
 /*
   Tests for reductions.
@@ -253,7 +254,180 @@ void check_migrated_reduction_edges(bool& check)
 }
 
 /**
- * @brief Runs scalar and multi-output reduction comparisons against analytic formulas and independent host results.
+ * @brief Checks location reductions against an independent first-winner host scan.
+ * @param check Accumulated status.
+ * @param size Input length; CI covers empty input, partial warps, multiple blocks, and grid-stride traversal.
+ * Integer-valued inputs and transforms make values exact; 1e-13 permits ordinary floating comparisons.
+ * Periodic extrema test deterministic ties and preservation of original indices through phase two.
+ */
+template <boba::execution_space test_space>
+void check_arg_reductions(bool& check, boba::index_t size)
+{
+  using reduction = boba::detail::reduction_t;
+  boba::Vector<boba::host_space, double> input({size});
+  auto input_view = input.view();
+  double expected_min = boba::highest_value<double>();
+  double expected_max = boba::lowest_value<double>();
+  double expected_abs_max = boba::lowest_value<double>();
+  double expected_transform_min = boba::highest_value<double>();
+  boba::index_t min_index = 0, max_index = 0, abs_index = 0, transform_index = 0;
+  for (boba::index_t i = 0; i < size; ++i)
+  {
+    const double value = static_cast<double>(i % 13) - 6.0;
+    input_view(i) = value;
+    if (value < expected_min)
+    {
+      expected_min = value;
+      min_index = i;
+    }
+    if (expected_max < value)
+    {
+      expected_max = value;
+      max_index = i;
+    }
+    if (expected_abs_max < std::abs(value))
+    {
+      expected_abs_max = std::abs(value);
+      abs_index = i;
+    }
+    const double transformed = value * value + static_cast<double>(i % 5) + 3.0;
+    if (transformed < expected_transform_min)
+    {
+      expected_transform_min = transformed;
+      transform_index = i;
+    }
+  }
+  const boba::Vector<test_space, double> backend_input(input);
+  const auto [minimum, minimum_index] = backend_input.min_loc_reduce();
+  const auto [maximum, maximum_index] = backend_input.max_loc_reduce();
+  const auto [absolute_maximum, absolute_index] = backend_input.max_abs_loc_reduce();
+  pass_or_fail(check, minimum - expected_min, 1.0e-13);
+  pass_or_fail(check, maximum - expected_max, 1.0e-13);
+  pass_or_fail(check, absolute_maximum - expected_abs_max, 1.0e-13);
+  pass_or_fail_bool(check, minimum_index == min_index && maximum_index == max_index && absolute_index == abs_index);
+
+  const auto [transformed_minimum, transformed_index] = boba::arg_transform_reduce<test_space, reduction::min>(size,
+    [] __boba_host_device__(boba::index_t i, double a, double b)
+    {
+      return a * b + static_cast<double>(i % 5) + 3.0;
+    }, backend_input.const_data(), backend_input.const_data());
+  pass_or_fail(check, transformed_minimum - expected_transform_min, 1.0e-13);
+  pass_or_fail_bool(check, transformed_index == transform_index);
+
+  // No-array maps exercise index ranges without materializing an index array.
+  const auto [last_index] = boba::multi_transform_reduce_indexed<test_space, reduction::max>(size,
+    [] __boba_host_device__(boba::index_t i) { return boba::Array<boba::index_t, 1>{{i}}; });
+  pass_or_fail_bool(check, last_index == (size > 0 ? size - 1 : 0));
+  const auto [constant, first_index] = boba::arg_transform_reduce<test_space, reduction::max>(size,
+    [] __boba_host_device__(boba::index_t) { return -7.0; });
+  pass_or_fail(check, constant - (size > 0 ? -7.0 : boba::lowest_value<double>()), 1.0e-13);
+  pass_or_fail_bool(check, first_index == 0);
+}
+
+/**
+ * @brief Checks identities, NaNs, infinities, wide integers, interpolation, and SVD index thresholds.
+ * @param check Accumulated status; exact integer/index checks and 1e-13 real tolerances are used.
+ * NaNs are ignored, infinities remain valid candidates, and repeated extrema (including signed zeros)
+ * select the first input.
+ * Grid [0,1,4,6] has cell ranges [1,3,2]. Singular values [10,2,1,0.1] with relative threshold 0.1
+ * retain two values because comparisons are strict; an absolute threshold above all values retains one.
+ */
+template <boba::execution_space test_space>
+void check_arg_reduction_edges(bool& check)
+{
+  using reduction = boba::detail::reduction_t;
+  boba::Vector<boba::host_space, double> input({4});
+  auto input_view = input.view();
+  input_view(0) = std::numeric_limits<double>::quiet_NaN();
+  input_view(1) = std::numeric_limits<double>::infinity();
+  input_view(2) = -std::numeric_limits<double>::infinity();
+  input_view(3) = std::numeric_limits<double>::infinity();
+  const boba::Vector<test_space, double> backend_input(input);
+  const auto [minimum, min_index] = backend_input.min_loc_reduce();
+  const auto [maximum, max_index] = backend_input.max_loc_reduce();
+  pass_or_fail_bool(check, std::isinf(minimum) && minimum < 0.0 && min_index == 2);
+  pass_or_fail_bool(check, std::isinf(maximum) && maximum > 0.0 && max_index == 1);
+  const auto [nan_value, nan_index] = boba::arg_transform_reduce<test_space, reduction::min>(4,
+    [] __boba_host_device__(boba::index_t) { return std::numeric_limits<double>::quiet_NaN(); });
+  pass_or_fail(check, nan_value - boba::highest_value<double>(), 1.0e-13);
+  pass_or_fail_bool(check, nan_index == 0);
+  // A legitimate identity-valued candidate must retain its index rather than look like padding.
+  const auto [identity_value, identity_index] = boba::arg_transform_reduce<test_space, reduction::min>(4,
+    [] __boba_host_device__(boba::index_t i)
+    {
+      return i == 2 ? boba::highest_value<double>() : std::numeric_limits<double>::quiet_NaN();
+    });
+  pass_or_fail(check, identity_value - boba::highest_value<double>(), 1.0e-13);
+  pass_or_fail_bool(check, identity_index == 2);
+  const auto [max_identity_value, max_identity_index] = boba::arg_transform_reduce<test_space, reduction::max>(4,
+    [] __boba_host_device__(boba::index_t i)
+    {
+      return i == 2 ? boba::lowest_value<double>() : std::numeric_limits<double>::quiet_NaN();
+    });
+  pass_or_fail(check, max_identity_value - boba::lowest_value<double>(), 1.0e-13);
+  pass_or_fail_bool(check, max_identity_index == 2);
+  /** @brief Produces tied signed zeros after two ignored NaNs, so the first valid index must win. */
+  const auto signed_zero = [] __boba_host_device__(boba::index_t i)
+  {
+    return i < 2 ? std::numeric_limits<double>::quiet_NaN() : i == 2 ? -0.0 : 0.0;
+  };
+  const auto [minimum_zero, minimum_zero_index] = boba::arg_transform_reduce<test_space, reduction::min>(4, signed_zero);
+  const auto [maximum_zero, maximum_zero_index] = boba::arg_transform_reduce<test_space, reduction::max>(4, signed_zero);
+  pass_or_fail_bool(check, std::signbit(minimum_zero) && std::signbit(maximum_zero) &&
+    minimum_zero_index == 2 && maximum_zero_index == 2);
+
+  const auto [wide_value, wide_index] = boba::arg_transform_reduce<test_space, reduction::max>(4,
+    [] __boba_host_device__(boba::index_t i)
+    {
+      return boba::highest_value<unsigned long long>() - (i == 2 ? 0ULL : 1ULL);
+    });
+  pass_or_fail_bool(check, wide_value == boba::highest_value<unsigned long long>() && wide_index == 2);
+
+  // Complex magnitudes are real candidates; tied 6+8i and -6-8i must select their first index.
+  boba::Vector<boba::host_space, boba::complex<double>> complex_input({4});
+  auto complex_view = complex_input.view();
+  complex_view(0) = {3.0, 4.0};
+  complex_view(1) = {-3.0, -4.0};
+  complex_view(2) = {6.0, 8.0};
+  complex_view(3) = {-6.0, -8.0};
+  const boba::Vector<test_space, boba::complex<double>> backend_complex(complex_input);
+  const auto [magnitude, magnitude_index] = backend_complex.max_abs_loc_reduce();
+  pass_or_fail(check, magnitude - 10.0, 1.0e-13);
+  pass_or_fail_bool(check, magnitude_index == 2);
+
+  boba::Vector<boba::host_space, double> grid({4});
+  auto grid_view = grid.view();
+  grid_view(0) = 0.0;
+  grid_view(1) = 1.0;
+  grid_view(2) = 4.0;
+  grid_view(3) = 6.0;
+  boba::Vector<test_space, double> backend_grid(grid);
+  const auto [estimate, cell] = boba::tensor_interpolation_error_estimator(backend_grid);
+  pass_or_fail(check, estimate - 3.0, 1.0e-13);
+  pass_or_fail_bool(check, cell == 1);
+  boba::Vector<test_space, double> empty_grid({0});
+  const auto [empty_estimate, empty_cell] = boba::tensor_interpolation_error_estimator(empty_grid);
+  pass_or_fail(check, empty_estimate - boba::lowest_value<double>(), 1.0e-13);
+  pass_or_fail_bool(check, empty_cell == 0);
+
+  input_view(0) = 10.0;
+  input_view(1) = 2.0;
+  input_view(2) = 1.0;
+  input_view(3) = 0.1;
+  boba::SVD<test_space, double> svd;
+  svd.S = boba::Vector<test_space, double>(input);
+  svd.tolerance_relative = 0.1;
+  svd.tolerance_absolute = 0.0;
+  svd.truncate_singular_values();
+  pass_or_fail_bool(check, svd.significant_singular_values == 2 && svd.S.size() == 2);
+  svd.S = boba::Vector<test_space, double>(input);
+  svd.tolerance_absolute = 20.0;
+  svd.truncate_singular_values();
+  pass_or_fail_bool(check, svd.significant_singular_values == 1 && svd.S.size() == 1);
+}
+
+/**
+ * @brief Runs scalar, multi-output, and location reduction comparisons against independent references.
  * @param argc Number of command-line arguments.
  * @param argv Arguments, including optional -n input length.
  * @return final_check status after initializing and finalizing the BoBa runtime.
@@ -283,10 +457,14 @@ int main(int argc, char* argv[])
 
   check_transform_reductions(check, N);
   check_multi_transform_reductions<space>(check, N);
+  check_arg_reductions<space>(check, N);
+  check_arg_reduction_edges<space>(check);
   check_migrated_reduction_edges(check);
   if constexpr (space != boba::host_space)
   {
     check_multi_transform_reductions<boba::host_space>(check, N);
+    check_arg_reductions<boba::host_space>(check, N);
+    check_arg_reduction_edges<boba::host_space>(check);
   }
 
   {

@@ -1617,6 +1617,9 @@ Vector<space, data_t> mode_n_tensor_product(
 /**
  * \brief
  * Returns a global estimate of the interpolation error of interpolation_tensor, based on multilinear interpolation.
+ * @param interpolation_tensor Tensor whose grid cells are inspected in its execution space.
+ * @param estimation_order Supported order is one; other orders report an error.
+ * @return Maximum vertex range and smallest tied cell index; lowest value and index zero if there are no cells.
  */
 
 template <size_t dimension, execution_space space, typename data_t>
@@ -1635,6 +1638,10 @@ std::pair<data_t, size_t> tensor_interpolation_error_estimator(
   auto vertices = interp_error_sizes;
   for (size_t d = 0; d < dimension; d++)
   {
+    if (interp_error_sizes[d] < 2)
+    {
+      return {boba::lowest_value<data_t>(), index_t{0}};
+    }
     interp_error_sizes[d] -= 1;
     vertices[d] = 2;
   }
@@ -1644,14 +1651,10 @@ std::pair<data_t, size_t> tensor_interpolation_error_estimator(
 
   auto tensor_view = interpolation_tensor.const_view();
 
-  data_t value = ::boba::lowest_value<data_t>();
-  index_t index = 0;
-
-  ::boba::max_loc_reduce<space>(
-    value, index, index_t(0), interpolation_mid.size(), [=] __boba_host_device__(::boba::reducer_index_t id, ::boba::max_loc_reducer_operator<data_t> & local_maxloc)
+  /** @brief Maps a cell index to its vertex range using the captured tensor view; input storage is unchanged. */
+  const auto cell_range = [=] __boba_host_device__(index_t id)
   {
-    const size_t id_size = static_cast<size_t>(id);
-    auto mid = interpolation_mid.multiindex(id_size);
+    auto mid = interpolation_mid.multiindex(id);
     auto min_value = tensor_view(mid);
     auto max_value = tensor_view(mid);
 
@@ -1670,10 +1673,9 @@ std::pair<data_t, size_t> tensor_interpolation_error_estimator(
       max_value = ::boba::max(max_value, this_value);
     }
     auto estimate = ::boba::abs(max_value - min_value);
-    local_maxloc.maxloc(estimate, id);
-  });
-
-  return std::make_pair<data_t>(data_t(value), index_t(index));
+    return estimate;
+  };
+  return boba::arg_transform_reduce<space, detail::reduction_t::max>(interpolation_mid.size(), cell_range);
 }
 
 // -------------------------------------------------------------------------------------

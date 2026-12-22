@@ -540,6 +540,9 @@
     test_reductions_full_block:
       inputs: "-n 512"
       skip: []
+    test_reductions_full_warp:
+      inputs: "-n 32"
+      skip: []
     test_reductions_manual_two_pass:
       inputs: "-n 1048579"
       skip: []
