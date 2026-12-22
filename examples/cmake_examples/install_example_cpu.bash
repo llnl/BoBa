@@ -36,8 +36,6 @@ python3  ../../../boba_builder.py \
   --CALIPER_DIR ${BOBA_TPL_FARM}/install/Caliper_cpu \
   --HDF5_DIR ${BOBA_TPL_FARM}/install/hdf5_cpu \
   --boba \
-  --kokkos Off \
-  --RAJA Off \
   --camp Off \
   --openmp Off \
   --umpire Off \
@@ -63,7 +61,6 @@ cmake \
   -DCMAKE_CXX_COMPILER=${CMAKE_CXX} \
   -DBOBA_ENABLE_FMT=On \
   -DENABLE_OPENMP=Off \
-  -DBOBA_ENABLE_RAJA=Off \
   -DBOBA_ENABLE_CAMP=Off \
   -DBOBA_ENABLE_CALIPER=Off \
   -DBOBA_ENABLE_UMPIRE=Off \

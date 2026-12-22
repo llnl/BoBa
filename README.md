@@ -111,8 +111,6 @@ Third-party dependencies currently include:
 - Eigen (MPL-2.0 with additional bundled notices)
 - fmt (MIT)
 - HDF5 (HDF5 license)
-- RAJA (BSD-3-Clause)
-- Kokkos (Apache-2.0 with LLVM exceptions)
 - Umpire (MIT)
 
 See [tpl/license/README.md](tpl/license/README.md) for more information.

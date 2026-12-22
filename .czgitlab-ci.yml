@@ -204,23 +204,6 @@ cmake_boba_cpu:
     - time srun -n 1 ./example_cpu_umpire/example
     - rm -rf example_cpu_umpire
 
-cmake_boba_rajaless:
-  extends:
-    - .shell_cpu
-    - .boba_base
-  stage: build_and_test
-  needs: ["ci_sanity_checks"]
-  script:
-    - ${GCC_VERSION}
-    - ${CMAKE_VERSION}
-    - cd examples/cmake_examples
-    - time srun -n 1 ./install_example_boba_rajaless.bash
-  artifacts:
-    when: always
-    paths:
-      - examples/cmake_examples/example_boba_rajaless/build/BOBA_cpu/CMakeCache.txt
-      - examples/cmake_examples/example_boba_rajaless/CMakeCache.txt
-
 cmake_boba_h100:
   extends:
     - .shell_h100
@@ -237,19 +220,6 @@ cmake_boba_h100:
     - squeue -p pci
     - time srun -n 1 ./example_cuda_h100/example
     - rm -rf example_cuda_h100
-
-cmake_boba_kokkos:
-  extends:
-    - .shell_h100
-    - .boba_base
-  stage: build_and_test
-  script:
-    - ${GCC_MATRIX_VERSION}
-    - ${MATRIX_CUDA_VERSION}
-    - ${CMAKE_VERSION}
-    - cd examples/cmake_examples
-    - echo Kokkos CUDA reduction example
-    - time srun -n 1 env KOKKOS_DIR="${BOBA_TPL_FARM}/install/kokkos_cuda_h100/lib/cmake/Kokkos" ./install_example_kokkos.bash
 
 cmake_boba_hip:
   extends:

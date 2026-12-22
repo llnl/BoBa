@@ -219,14 +219,12 @@ CXXFLAGS := ${CXXFLAGS} ${OPT} -Wno-unknown-pragmas
 
 ifdef BOBA_CPU
 NAME_FLAG := ${NAME_FLAG}_cpu
-RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cpu
 CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cpu
 FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cpu
 UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cpu
 CALIPER_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/Caliper_cpu
 EIGEN_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/eigen_cpu
 HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cpu
-KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cpu
 CXX_DEFINES := ${CXX_DEFINES} -DBOBA_CPU
 endif
 
@@ -241,15 +239,9 @@ ifdef BOBA_CUDA
 IS_MATRIX := $(findstring matrix, ${HOSTNAME})
 IS_VENADITO := $(findstring vt-rfe, ${HOSTNAME})
 
-# RAJA does not build with CUDA 13 (Venadito); select Kokkos with BOBA_KOKKOS=1 instead
-ifneq ($(IS_VENADITO), vt-rfe)
-BOBA_RAJA=1
-endif
 
 ifneq ($(IS_MATRIX)$(IS_VENADITO),)
 	NAME_FLAG := ${NAME_FLAG}_cuda_h100
-	KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cuda_h100
-	RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cuda_h100
 	CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cuda_h100
 	FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cuda_h100
 	UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cuda_h100
@@ -258,8 +250,6 @@ ifneq ($(IS_MATRIX)$(IS_VENADITO),)
 	HDF5_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/hdf5_cuda_h100
 else
 	NAME_FLAG := ${NAME_FLAG}_cuda
-	KOKKOS_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/kokkos_cuda
-	RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_cuda
 	CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_cuda
 	FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_cuda
 	UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_cuda
@@ -386,10 +376,8 @@ endif
 #  HIP and related
 ######################################################
 ifdef BOBA_HIP
-BOBA_RAJA=1
 
 NAME_FLAG := ${NAME_FLAG}_hip
-RAJA_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/RAJA_hip
 CAMP_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/camp_hip
 FMT_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/fmt_hip
 UMPIRE_INSTALL_DIR=${BOBA_TPL_INSTALL_DIR}/umpire_hip
@@ -444,22 +432,7 @@ CXX_DEFINES := ${CXX_DEFINES} -DBOBA_EIGEN_TENSOR
 
 #--------------------------------------------------
 
-ifdef BOBA_RAJA
-	BOBA_ENABLE_CAMP=1
-	RAJA_INC_DIR =${RAJA_INSTALL_DIR}/include
-	RAJA_LIB_DIR =${RAJA_INSTALL_DIR}/lib
-	LIBS := ${LIBS} -L${RAJA_LIB_DIR} -lRAJA
-	INCLUDES := ${INCLUDES} -isystem ${RAJA_INC_DIR}
-	CXX_DEFINES := ${CXX_DEFINES} -DBOBA_RAJA
-endif
 
-ifdef BOBA_KOKKOS
-	KOKKOS_INC_DIR =${KOKKOS_INSTALL_DIR}/include
-	KOKKOS_LIB_DIR =${KOKKOS_INSTALL_DIR}/lib
-	LIBS := ${LIBS} -L${KOKKOS_LIB_DIR} -lkokkoscontainers -lkokkosalgorithms -lkokkoscore -ldl
-	INCLUDES := ${INCLUDES} -isystem ${KOKKOS_INC_DIR}
-	CXX_DEFINES := ${CXX_DEFINES} -DBOBA_KOKKOS
-endif
 
 #--------------------------------------------------
 

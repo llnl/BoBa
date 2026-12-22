@@ -9,7 +9,7 @@
 namespace boba
 {
 
-using reducer_index_t = std::conditional_t<boba_raja_enabled(), std::ptrdiff_t, index_t>;
+using reducer_index_t = index_t;
 
 namespace detail
 {
@@ -35,6 +35,9 @@ concept IsLocReducer = (reducer_type == reducer_t::max_loc) or
 template <typename data_t, reducer_t reducer_type>
 struct ReducerValue
 {
+  using data_type = data_t;
+  static constexpr reducer_t type = reducer_type;
+
   /**
    * @brief Stores an initial value for value-only reducers.
    * @param val Initial reduction value.
@@ -98,6 +101,9 @@ private:
 template <typename data_t, reducer_t reducer_type>
 struct ReducerOperator
 {
+  using data_type = data_t;
+  static constexpr reducer_t type = reducer_type;
+
   /**
    * @brief Binds a value-only reducer wrapper.
    * @param value_ptr Reduction storage.
@@ -226,6 +232,20 @@ struct ReducerOperator
     return *this;
   }
 
+/** @brief Returns mutable reduction storage bound by this operator. */
+  __boba_host_device__ data_t& getVal() const
+  {
+    return *m_value_ptr;
+  }
+
+  /** @brief Returns mutable location storage; only location operators support this accessor. */
+  template <reducer_t _reducer_type = reducer_type>
+    requires IsLocReducer<_reducer_type>
+  __boba_host_device__ index_t& getLoc() const
+  {
+    return *m_loc_ptr;
+  }
+
 private:
   data_t* m_value_ptr;
   index_t* m_loc_ptr;
@@ -235,8 +255,6 @@ private:
 
 } // namespace boba
 
-#include "BOBA/backends/boba_raja.hpp"
-#include "BOBA/backends/boba_kokkos.hpp"
 
 namespace boba
 {
@@ -470,79 +488,6 @@ auto arg_transform_reduce(index_t size, operation_t operation, const data_t*... 
   return {value, index == boba::highest_value<index_t>() ? index_t{0} : index};
 }
 
-#if defined(BOBA_RAJA)
-//
-// sum
-//
-template <typename data_t>
-using sum_reducer_value = data_t;
-template <typename data_t>
-using sum_reducer_operator = RAJA::expt::ValOp<data_t, RAJA::operators::plus>;
-//
-// min
-//
-template <typename data_t>
-using min_reducer_value = data_t;
-template <typename data_t>
-using min_reducer_operator = RAJA::expt::ValOp<data_t, RAJA::operators::minimum>;
-//
-// max
-//
-template <typename data_t>
-using max_reducer_value = data_t;
-template <typename data_t>
-using max_reducer_operator = RAJA::expt::ValOp<data_t, RAJA::operators::maximum>;
-//
-// min loc
-//
-template <typename data_t>
-using min_loc_reducer_value = RAJA::expt::ValLocOp<data_t, reducer_index_t, RAJA::operators::minimum>;
-template <typename data_t>
-using min_loc_reducer_operator = RAJA::expt::ValLocOp<data_t, reducer_index_t, RAJA::operators::minimum>;
-//
-// max loc
-//
-template <typename data_t>
-using max_loc_reducer_value = RAJA::expt::ValLocOp<data_t, reducer_index_t, RAJA::operators::maximum>;
-template <typename data_t>
-using max_loc_reducer_operator = RAJA::expt::ValLocOp<data_t, reducer_index_t, RAJA::operators::maximum>;
-#elif defined(BOBA_KOKKOS)
-//
-// sum
-//
-template <typename data_t>
-using sum_reducer_value = data_t;
-template <typename data_t>
-using sum_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::sum>;
-//
-// min
-//
-template <typename data_t>
-using min_reducer_value = data_t;
-template <typename data_t>
-using min_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::min>;
-//
-// max
-//
-template <typename data_t>
-using max_reducer_value = data_t;
-template <typename data_t>
-using max_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::max>;
-//
-// min loc
-//
-template <typename data_t>
-using min_loc_reducer_value = detail::ReducerValue<data_t, detail::reducer_t::min_loc>;
-template <typename data_t>
-using min_loc_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::min_loc>;
-//
-// max loc
-//
-template <typename data_t>
-using max_loc_reducer_value = detail::ReducerValue<data_t, detail::reducer_t::max_loc>;
-template <typename data_t>
-using max_loc_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::max_loc>;
-#else
 //
 // sum
 //
@@ -578,7 +523,6 @@ template <typename data_t>
 using max_loc_reducer_value = detail::ReducerValue<data_t, detail::reducer_t::max_loc>;
 template <typename data_t>
 using max_loc_reducer_operator = detail::ReducerOperator<data_t, detail::reducer_t::max_loc>;
-#endif
 
 // ---------------------------------------------------------------------------
 // Reduction Loop
@@ -589,7 +533,7 @@ namespace detail
 
 /**
  * \brief
- * Loop with reducer.
+ * Loop with a native reducer, using two-phase CUDA/HIP kernels or sequential CPU reductions.
  * @tparam space Execution space.
  * @tparam index_t Index type.
  * @tparam Reducer Reducer type.
@@ -597,7 +541,7 @@ namespace detail
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
  * @param reducer Reducer object.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 
 template <boba::execution_space space, typename Reducer, typename Lambda>
@@ -611,20 +555,46 @@ inline void loop(
   {
     return;
   }
-
-  if constexpr (boba_raja_enabled())
+  using reducer_type = std::remove_cvref_t<Reducer>;
+  using data_t = typename reducer_type::data_type;
+  constexpr auto kind = reducer_type::type;
+  constexpr auto reduction = kind == reducer_t::sum ? reduction_t::sum :
+    (kind == reducer_t::min || kind == reducer_t::min_loc) ? reduction_t::min : reduction_t::max;
+  using operator_t = ReducerOperator<data_t, kind>;
+  NativeReducerMap<operator_t, std::decay_t<Lambda>, reduction, IsLocReducer<kind>> operation{
+    begin, std::forward<Lambda>(lambda)};
+  if constexpr (kind == reducer_t::sum)
   {
-    backend::raja::loop<space>(begin, end, std::forward<Reducer>(reducer), std::forward<Lambda>(lambda));
+    if constexpr (std::is_same_v<data_t, real_type_t<data_t>>)
+    {
+      const auto [sum] = boba::multi_transform_reduce_indexed<space, reduction_t::sum>(end - begin, operation);
+      reducer.getVal() += sum;
+    }
+    else
+    {
+      const auto [real_sum, imag_sum] = boba::multi_transform_reduce_indexed<space, reduction_t::sum, reduction_t::sum>(
+        end - begin, operation);
+      reducer.getVal() += data_t{real_sum, imag_sum};
+    }
   }
-  else if constexpr (boba_kokkos_enabled())
+  else if constexpr (kind == reducer_t::min || kind == reducer_t::max)
   {
-    backend::kokkos::loop<space>(begin, end, std::forward<Reducer>(reducer), std::forward<Lambda>(lambda));
+    const auto [value] = boba::multi_transform_reduce_indexed<space, reduction>(end - begin, operation);
+    const bool better = kind == reducer_t::min ? value < reducer.getVal() : reducer.getVal() < value;
+    if (better)
+    {
+      reducer.getVal() = value;
+    }
   }
   else
   {
-    for (index_t i = begin; i < end; ++i)
+    using location_t = ReductionLocation<data_t, kind == reducer_t::max_loc>;
+    const auto result = indexed_reduction<space, location_t>(end - begin, operation);
+    const bool better = kind == reducer_t::min_loc ? result.value < reducer.getVal() : reducer.getVal() < result.value;
+    if (better)
     {
-      lambda(i, reducer);
+      reducer.getVal() = result.value;
+      reducer.getLoc() = result.index;
     }
   }
 }
@@ -637,7 +607,7 @@ inline void loop(
 
 /**
  * \brief
- * Loop with reducer.
+ * Loop with a native reducer, using two-phase CUDA/HIP kernels or sequential CPU reductions.
  * @tparam space Execution space.
  * @tparam index_t Index type.
  * @tparam Reducer Reducer type.
@@ -645,7 +615,7 @@ inline void loop(
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
  * @param reducer Reducer object.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename Reducer, typename Lambda>
 inline void loop(
@@ -666,7 +636,7 @@ inline void loop(
  * @param initial_value Input/output reduction value.
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename data_t, typename Lambda>
 inline void sum_reduce(
@@ -675,18 +645,8 @@ inline void sum_reduce(
   index_t end,
   Lambda&& lambda)
 {
-  if constexpr (boba_raja_enabled())
-  {
-    backend::raja::sum_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else if constexpr (boba_kokkos_enabled())
-  {
-    backend::kokkos::sum_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else
-  {
-    detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::sum>(&initial_value), std::forward<Lambda>(lambda));
-  }
+  detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::sum>(&initial_value),
+                      std::forward<Lambda>(lambda));
 }
 
 /**
@@ -721,7 +681,7 @@ auto unary_sum_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
  * @param initial_value Input/output reduction value.
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename data_t, typename Lambda>
 inline void max_reduce(
@@ -730,18 +690,8 @@ inline void max_reduce(
   index_t end,
   Lambda&& lambda)
 {
-  if constexpr (boba_raja_enabled())
-  {
-    backend::raja::max_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else if constexpr (boba_kokkos_enabled())
-  {
-    backend::kokkos::max_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else
-  {
-    detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::max>(&initial_value), std::forward<Lambda>(lambda));
-  }
+  detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::max>(&initial_value),
+                      std::forward<Lambda>(lambda));
 }
 
 /**
@@ -776,7 +726,7 @@ auto unary_max_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
  * @param initial_value Input/output reduction value.
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename data_t, typename Lambda>
 inline void min_reduce(
@@ -785,18 +735,8 @@ inline void min_reduce(
   index_t end,
   Lambda&& lambda)
 {
-  if constexpr (boba_raja_enabled())
-  {
-    backend::raja::min_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else if constexpr (boba_kokkos_enabled())
-  {
-    backend::kokkos::min_reduce<space>(initial_value, begin, end, std::forward<Lambda>(lambda));
-  }
-  else
-  {
-    detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::min>(&initial_value), std::forward<Lambda>(lambda));
-  }
+  detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::min>(&initial_value),
+                      std::forward<Lambda>(lambda));
 }
 
 /**
@@ -832,7 +772,7 @@ auto unary_min_reduce(const tensorlike_t& tensorlike) -> typename tensorlike_t::
  * @param initial_loc Input/output reduction location.
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename data_t, typename Lambda>
 inline void min_loc_reduce(
@@ -842,18 +782,8 @@ inline void min_loc_reduce(
   index_t end,
   Lambda&& lambda)
 {
-  if constexpr (boba_raja_enabled())
-  {
-    backend::raja::min_loc_reduce<space>(initial_value, initial_loc, begin, end, std::forward<Lambda>(lambda));
-  }
-  else if constexpr (boba_kokkos_enabled())
-  {
-    backend::kokkos::min_loc_reduce<space>(initial_value, initial_loc, begin, end, std::forward<Lambda>(lambda));
-  }
-  else
-  {
-    detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::min_loc>(&initial_value, &initial_loc), std::forward<Lambda>(lambda));
-  }
+  detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::min_loc>(&initial_value, &initial_loc),
+                      std::forward<Lambda>(lambda));
 }
 
 /**
@@ -866,7 +796,7 @@ inline void min_loc_reduce(
  * @param initial_loc Input/output reduction location.
  * @param begin Inclusive lower bound.
  * @param end Exclusive upper bound.
- * @param lambda Loop body.
+ * @param lambda Loop body; device-callable for GPU spaces, invoked once per index.
  */
 template <boba::execution_space space, typename data_t, typename Lambda>
 inline void max_loc_reduce(
@@ -876,18 +806,8 @@ inline void max_loc_reduce(
   index_t end,
   Lambda&& lambda)
 {
-  if constexpr (boba_raja_enabled())
-  {
-    backend::raja::max_loc_reduce<space>(initial_value, initial_loc, begin, end, std::forward<Lambda>(lambda));
-  }
-  else if constexpr (boba_kokkos_enabled())
-  {
-    backend::kokkos::max_loc_reduce<space>(initial_value, initial_loc, begin, end, std::forward<Lambda>(lambda));
-  }
-  else
-  {
-    detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::max_loc>(&initial_value, &initial_loc), std::forward<Lambda>(lambda));
-  }
+  detail::loop<space>(begin, end, detail::ReducerOperator<data_t, detail::reducer_t::max_loc>(&initial_value, &initial_loc),
+                      std::forward<Lambda>(lambda));
 }
 
 namespace reductions

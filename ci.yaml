@@ -523,10 +523,6 @@
     test_abstractions:
       skip: [cuda, hip]
 
-  test_build_boba_rajaless:
-    test_build_boba_rajaless:
-      skip: [cuda, hip]
-
   test_reductions:
     test_reductions_empty:
       inputs: "-n 0"

@@ -64,10 +64,6 @@ def main():
         if backends == {"HIP_manual"}
         else "CPU transform + sum"
         if backends == {"CPU"}
-        else "RAJA sum_reduce"
-        if backends == {"RAJA"}
-        else "Kokkos sum_reduce"
-        if backends == {"Kokkos"}
         else "BoBa fallback sum_reduce"
         if backends == {"BoBa_fallback"}
         else "sum_reduce"

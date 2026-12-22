@@ -14,7 +14,6 @@ import matplotlib.pyplot as plt
 METHODS = {
     "cub": ("CUB", "C0"),
     "cuda_manual": ("CUDA manual", "C1"),
-    "raja": ("RAJA", "C2"),
     "hip_manual": ("HIP manual", "C2"),
     "host": ("Host", "C3"),
 }

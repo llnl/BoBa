@@ -85,7 +85,7 @@ def main():
     if backends == ["CUDA"] and args.permutation_implementation == "cuTENSOR":
         fig.text(0.5, 0.02,
                  "cuTENSOR paths include temporary allocations and device copies.\n"
-                 "These transpose paths call neither RAJA nor CUB.",
+                 "These transpose paths do not call CUB.",
                  ha="center", fontsize=9)
         fig.tight_layout(rect=(0, 0.09, 1, 1))
     else:

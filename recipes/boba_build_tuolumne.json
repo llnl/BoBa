@@ -1,23 +1,5 @@
 {
   "libraries": {
-    "kokkos": {
-      "cmake": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_COMPILER": "/opt/rocm-7.2.1/llvm/bin/amdclang++",
-        "ROCM_ROOT_DIR": "/opt/rocm-7.2.1",
-        "HIP_PATH": "/opt/rocm-7.2.1/llvm/bin",
-        "hip_DIR": "/opt/rocm-7.2.1/lib/cmake/hip",
-        "CMAKE_HIP_ARCHITECTURES": "gfx942",
-        "Kokkos_ARCH_AMD_GFX942": "On",
-        "CMAKE_PREFIX_PATH": "/opt/rocm-7.2.1",
-        "rocprim_DIR": "/opt/rocm-7.2.1/lib/cmake/rocprim",
-        "Kokkos_ENABLE_HIP": "On",
-        "Kokkos_ENABLE_SERIAL": "On",
-        "Kokkos_ENABLE_OPENMP": "Off",
-        "Kokkos_ENABLE_TESTS": "Off",
-        "Kokkos_ENABLE_EXAMPLES": "Off"
-      }
-    },
     "BOBA": {
       "cmake": {
         "CMAKE_BUILD_TYPE": "Release",
@@ -88,31 +70,6 @@
         "ENABLE_EXAMPLES": "Off"
       }
     },
-    "RAJA": {
-      "cmake": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_VERBOSE_MAKEFILE": "On",
-        "CMAKE_C_COMPILER": "/opt/rocm-7.2.1/llvm/bin/amdclang",
-        "CMAKE_CXX_COMPILER": "/opt/rocm-7.2.1/llvm/bin/amdclang++",
-        "BLT_CXX_STD": "c++20",
-        "CXX_STANDARD": "20",
-        "ROCM_ROOT_DIR": "/opt/rocm-7.2.1",
-        "RAJA_ENABLE_EXTERNAL_ROCPRIM": "On",
-        "rocPRIM_INCLUDE_DIR": "/opt/rocm-7.2.1/include/rocprim",
-        "HIP_PATH": "/opt/rocm-7.2.1/llvm/bin",
-        "CMAKE_HIP_ARCHITECTURES": "gfx942",
-        "ENABLE_HIP": "On",
-        "BLT_SOURCE_DIR": "",
-        "camp_DIR": "",
-        "ENABLE_OPENMP": "Off",
-        "ENABLE_TESTS": "Off",
-        "ENABLE_EXAMPLES": "Off",
-        "RAJA_ENABLE_EXERCISES": "Off",
-        "GPU_TARGETS": "gfx942",
-        "AMDGPU_TARGETS": "gfx942"
-      },
-      "configure": "./tpl/RAJA/host-configs/lc-builds/toss4/hip_3_x.cmake"
-    },
     "umpire": {
       "cmake": {
         "CMAKE_BUILD_TYPE": "Release",
@@ -134,7 +91,6 @@
         "ENABLE_OPENMP": "Off",
         "ENABLE_TESTS": "Off",
         "ENABLE_EXAMPLES": "Off",
-        "RAJA_ENABLE_EXERCISES": "Off",
         "CMAKE_CXX_FLAGS": "-g"
       }
     },

@@ -61,27 +61,6 @@
         "ENABLE_EXAMPLES": "Off"
       }
     },
-    "RAJA": {
-      "cmake": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_VERBOSE_MAKEFILE": "On",
-        "CMAKE_C_COMPILER": "/usr/tce/packages/gcc/gcc-13.3.1/bin/gcc",
-        "CMAKE_CXX_COMPILER": "/usr/tce/packages/gcc/gcc-13.3.1/bin/g++",
-        "BLT_CXX_STD": "c++20",
-        "CXX_STANDARD": "20",
-        "ENABLE_CUDA": "On",
-        "CUDA_TOOLKIT_ROOT_DIR": "/usr/tce/packages/cuda/cuda-12.6.0",
-        "CMAKE_CUDA_COMPILER": "/usr/tce/packages/cuda/cuda-12.6.0/bin/nvcc",
-        "CMAKE_CUDA_ARCHITECTURES": "90",
-        "CUDA_ARCH": "sm_90",
-        "BLT_SOURCE_DIR": "",
-        "camp_DIR": "",
-        "ENABLE_OPENMP": "Off",
-        "ENABLE_TESTS": "Off",
-        "ENABLE_EXAMPLES": "Off",
-        "RAJA_ENABLE_EXERCISES": "Off"
-      }
-    },
     "umpire": {
       "cmake": {
         "CMAKE_BUILD_TYPE": "Release",
@@ -104,7 +83,6 @@
         "ENABLE_OPENMP": "Off",
         "ENABLE_TESTS": "Off",
         "ENABLE_EXAMPLES": "Off",
-        "RAJA_ENABLE_EXERCISES": "Off",
         "CMAKE_CXX_FLAGS": "-g"
       }
     },
@@ -135,25 +113,6 @@
         "CXX_STANDARD": "20",
         "BLT_SOURCE_DIR": "",
         "ENABLE_OPENMP": "Off"
-      }
-    },
-    "kokkos": {
-      "cmake": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_COMPILER": "/usr/tce/packages/gcc/gcc-13.3.1/bin/g++",
-        "CUDA_TOOLKIT_ROOT_DIR": "/usr/tce/packages/cuda/cuda-12.6.0",
-        "CMAKE_CUDA_COMPILER": "/usr/tce/packages/cuda/cuda-12.6.0/bin/nvcc",
-        "CUDA_ROOT": "/usr/tce/packages/cuda/cuda-12.6.0",
-        "CMAKE_CXX_STANDARD": "20",
-        "CMAKE_CXX_EXTENSIONS": "Off",
-        "KOKKOS_DONT_ALLOW_EXTENSIONS": "On",
-        "CMAKE_CXX20_STANDARD_COMPILE_OPTION": "-std=c++20",
-        "Kokkos_ENABLE_CUDA": "On",
-        "Kokkos_ARCH_HOPPER90": "On",
-        "Kokkos_ENABLE_SERIAL": "On",
-        "Kokkos_ENABLE_OPENMP": "Off",
-        "Kokkos_ENABLE_TESTS": "Off",
-        "Kokkos_ENABLE_EXAMPLES": "Off"
       }
     },
     "BOBA": {

@@ -27,7 +27,7 @@ The H100 run in `results_square/` was built with cuTENSOR enabled:
 | In place: custom CUDA | BoBa's CUDA kernel swaps/transposes 32×32 tiles in shared memory without allocating a temporary matrix. |
 | In place: cuTENSOR + copy back | `transpose_in_place<true>()` calls `transpose()`, then copies the result back into the original storage. |
 
-RAJA is enabled in that build, but none of these transpose paths calls RAJA or CUB.
+None of these transpose paths calls CUB.
 The template argument on `transpose_in_place<true>()` bypasses the custom in-place kernel;
 it does not disable cuTENSOR inside `transpose()`. Without cuTENSOR, CUDA permutation
 uses BoBa's elementwise CUDA loop.

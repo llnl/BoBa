@@ -46,30 +46,13 @@ if(BOBA_ENABLE_HIP)
 endif()
 
 #------------------------------------------------------------------------------
-# Kokkos
 #------------------------------------------------------------------------------
-if (KOKKOS_DIR AND BOBA_ENABLE_KOKKOS)
-    if (NOT EXISTS "${KOKKOS_DIR}")
-        message(FATAL_ERROR "Given KOKKOS_DIR does not exist: ${KOKKOS_DIR}")
-    endif()
-    if (NOT IS_DIRECTORY "${KOKKOS_DIR}")
-        message(FATAL_ERROR "Given KOKKOS_DIR is not a directory: ${KOKKOS_DIR}")
-    endif()
-    find_package(Kokkos REQUIRED PATHS ${KOKKOS_DIR})
-    if (NOT TARGET Kokkos::kokkos)
-        message(FATAL_ERROR "Kokkos failed to load: ${KOKKOS_DIR}")
-    endif()
-    set(KOKKOS_FOUND TRUE CACHE BOOL "" FORCE)
-else()
-    message(STATUS "Kokkos support is OFF")
-    set(KOKKOS_FOUND FALSE CACHE BOOL "" FORCE)
-endif()
 
 #------------------------------------------------------------------------------
 # fmt
 #------------------------------------------------------------------------------
 if ((UMPIRE_DIR) AND NOT FMT_DIR)
-    message(FATAL_ERROR "FMT_DIR is required if RAJA_DIR or UMPIRE_DIR is provided.")
+    message(FATAL_ERROR "FMT_DIR is required if UMPIRE_DIR is provided.")
 endif()
 
 if (FMT_DIR AND BOBA_ENABLE_FMT)
@@ -160,30 +143,7 @@ endif()
 
 
 #------------------------------------------------------------------------------
-# RAJA
 #------------------------------------------------------------------------------
-if (RAJA_DIR AND BOBA_ENABLE_RAJA)
-    if (NOT EXISTS "${RAJA_DIR}")
-        message(FATAL_ERROR "Given RAJA_DIR does not exist: ${RAJA_DIR}")
-    endif()
-
-    if (NOT IS_DIRECTORY "${RAJA_DIR}")
-        message(FATAL_ERROR "Given RAJA_DIR is not a directory: ${RAJA_DIR}")
-    endif()
-
-    find_package(RAJA REQUIRED PATHS ${RAJA_DIR} )
-
-    message(STATUS "Checking for expected RAJA target 'RAJA'")
-    if (NOT TARGET RAJA)
-        message(FATAL_ERROR "RAJA failed to load: ${RAJA_DIR}")
-    else()
-        message(STATUS "RAJA loaded: ${RAJA_DIR}")
-        set(RAJA_FOUND TRUE CACHE BOOL "" FORCE)
-    endif()
-else()
-    message(STATUS "RAJA support is OFF" )
-    set(RAJA_FOUND FALSE CACHE BOOL "" FORCE)
-endif()
 
 #------------------------------------------------------------------------------
 # EIGEN
@@ -433,7 +393,7 @@ if( ${CMAKE_VERSION} VERSION_GREATER_EQUAL "3.13.0" )
 endif()
 list(APPEND _props INTERFACE_COMPILE_OPTIONS)
 
-foreach(_target RAJA Kokkos::kokkos camp umpire umpire_alloc Eigen3::Eigen caliper)
+foreach(_target camp umpire umpire_alloc Eigen3::Eigen caliper)
     if(TARGET ${_target})
 #        message(STATUS "Removing OpenMP Flags from target[${_target}]")
 
@@ -451,15 +411,6 @@ foreach(_target RAJA Kokkos::kokkos camp umpire umpire_alloc Eigen3::Eigen calip
     endif()
 endforeach()
 
-# Newer versions of RAJA keeps its flags in a specific target
-if(TARGET RAJA)
-    get_target_property(_flags RAJA INTERFACE_LINK_LIBRARIES)
-    if ( _flags )
-#        message(STATUS "RAJA Flags: ${_flags}")
-        list(REMOVE_ITEM _flags "RAJA::openmp")
-        set_target_properties( RAJA PROPERTIES INTERFACE_LINK_LIBRARIES "${_flags}" )
-    endif()
-endif()
 
 
 #------------------------------------------------------------------------------

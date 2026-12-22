@@ -427,7 +427,76 @@ void check_arg_reduction_edges(bool& check)
 }
 
 /**
- * @brief Runs scalar, multi-output, and location reduction comparisons against independent references.
+ * @brief Verifies legacy callback reducers preserve seeds, index offsets, and single callback execution.
+ * @param check Accumulated status.
+ * Over indices [3,7), sum(i)=18, min(-i)=-6, and max(-i)=-3. A tied initial extremum retains its location.
+ * Six complex contributions (1,2) plus seed (3,4) give (9,16); marker counts detect double invocation.
+ * Integer-valued double results are exact; 1e-13 allows standard floating comparisons.
+ */
+void check_native_callback_reducers(bool& check)
+{
+  double sum = 11.0;
+  boba::sum_reduce<space>(sum, 3_z, 7_z,
+    [] __boba_host_device__(boba::index_t i, boba::sum_reducer_operator<double>& local)
+    {
+      local += static_cast<double>(i);
+    });
+  pass_or_fail(check, sum - 29.0, 1.0e-13);
+  boba::sum_reduce<space>(sum, 7_z, 3_z,
+    [] __boba_host_device__(boba::index_t, boba::sum_reducer_operator<double>& local) { local += 100.0; });
+  pass_or_fail(check, sum - 29.0, 1.0e-13);
+
+  double minimum = 100.0;
+  boba::index_t min_index = 99;
+  boba::min_loc_reduce<space>(minimum, min_index, 3_z, 7_z,
+    [] __boba_host_device__(boba::index_t i, boba::min_loc_reducer_operator<double>& local)
+    {
+      local.minloc(-static_cast<double>(i), i);
+    });
+  pass_or_fail(check, minimum + 6.0, 1.0e-13);
+  pass_or_fail_bool(check, min_index == 6);
+  double maximum = -3.0;
+  boba::index_t max_index = 99;
+  boba::max_loc_reduce<space>(maximum, max_index, 3_z, 7_z,
+    [] __boba_host_device__(boba::index_t i, boba::max_loc_reducer_operator<double>& local)
+    {
+      local.maxloc(-static_cast<double>(i), i);
+    });
+  pass_or_fail(check, maximum + 3.0, 1.0e-13);
+  pass_or_fail_bool(check, max_index == 99);
+
+  boba::min_reducer_value<double> direct_minimum(100.0);
+  boba::loop<space>(3_z, 7_z, direct_minimum,
+    [] __boba_host_device__(boba::index_t i, boba::min_reducer_operator<double>& local)
+    {
+      local.min(-static_cast<double>(i));
+    });
+  pass_or_fail(check, direct_minimum.getVal() + 6.0, 1.0e-13);
+
+  boba::Vector<space, boba::index_t> markers({8});
+  markers.fill_with_zeros();
+  const auto markers_view = markers.view();
+  boba::complex<double> complex_sum{3.0, 4.0};
+  /** @brief Adds one complex contribution and increments the marker for this original index exactly once. */
+  const auto complex_callback = [=] __boba_host_device__(boba::index_t i,
+    boba::sum_reducer_operator<boba::complex<double>>& local)
+  {
+    local += boba::complex<double>{1.0, 2.0};
+    markers_view(i) += 1;
+  };
+  boba::sum_reduce<space>(complex_sum, 2_z, 8_z, complex_callback);
+  pass_or_fail(check, boba::real(complex_sum) - 9.0, 1.0e-13);
+  pass_or_fail(check, boba::imag(complex_sum) - 16.0, 1.0e-13);
+  const boba::Vector<boba::host_space, boba::index_t> host_markers(markers);
+  const auto host_markers_view = host_markers.const_view();
+  for (boba::index_t i = 0; i < host_markers.size(); ++i)
+  {
+    pass_or_fail_bool(check, host_markers_view(i) == (i < 2 ? 0_z : 1_z));
+  }
+}
+
+/**
+ * @brief Runs scalar, multi-output, location, and native callback reduction checks against independent references.
  * @param argc Number of command-line arguments.
  * @param argv Arguments, including optional -n input length.
  * @return final_check status after initializing and finalizing the BoBa runtime.
@@ -459,6 +528,7 @@ int main(int argc, char* argv[])
   check_multi_transform_reductions<space>(check, N);
   check_arg_reductions<space>(check, N);
   check_arg_reduction_edges<space>(check);
+  check_native_callback_reducers(check);
   check_migrated_reduction_edges(check);
   if constexpr (space != boba::host_space)
   {

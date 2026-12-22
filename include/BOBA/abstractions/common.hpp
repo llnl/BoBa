@@ -236,29 +236,7 @@ inline constexpr bool boba_eigen_enabled()
 #endif
 }
 
-/**
- * @brief Returns true when RAJA support is enabled.
- */
-inline constexpr bool boba_raja_enabled()
-{
-#if defined(BOBA_RAJA)
-  return true;
-#else
-  return false;
-#endif
-}
 
-/**
- * @brief Returns true when Kokkos support is enabled.
- */
-inline constexpr bool boba_kokkos_enabled()
-{
-#if defined(BOBA_KOKKOS)
-  return true;
-#else
-  return false;
-#endif
-}
 
 /**
  * @brief Returns true when Umpire support is enabled.

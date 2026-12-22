@@ -625,6 +625,50 @@ struct ReductionLocation
 #endif
 };
 
+/**
+ * @brief Adapts a legacy index/reducer callback to one native reduction candidate per index.
+ * @tparam Reducer Native operator binding scalar or value/location storage.
+ * @tparam Lambda Callback type; device-callable when this adapter is used in a GPU kernel.
+ * @tparam reduction Scalar reduction operation.
+ * @tparam location Whether the callback supplies an extremum location.
+ * A named functor also supports host-only local callback types in CUDA-enabled builds.
+ */
+template <typename Reducer, typename Lambda, reduction_t reduction, bool location = false>
+struct NativeReducerMap
+{
+  using data_t = typename Reducer::data_type;
+  index_t begin;
+  Lambda callback;
+
+  /** @brief Invokes the callback once at begin + offset and returns its scalar components or value/location pair. */
+  __boba_host_device__ auto operator()(index_t offset)
+  {
+    if constexpr (location)
+    {
+      using location_t = ReductionLocation<data_t, reduction == reduction_t::max>;
+      auto candidate = location_t::template identity<data_t>();
+      Reducer local(&candidate.value, &candidate.index);
+      callback(begin + offset, local);
+      return candidate;
+    }
+    else
+    {
+      data_t candidate = reduction_identity<reduction, data_t>();
+      Reducer local(&candidate);
+      callback(begin + offset, local);
+      if constexpr (std::is_same_v<data_t, real_type_t<data_t>>)
+      {
+        return Array<data_t, 1>{{candidate}};
+      }
+      else
+      {
+        static_assert(reduction == reduction_t::sum, "Complex callbacks support sums only");
+        return Array<real_type_t<data_t>, 2>{{boba::real(candidate), boba::imag(candidate)}};
+      }
+    }
+  }
+};
+
 /** @brief Componentwise identities and combinations for a compile-time list of scalar reductions. */
 template <reduction_t... reductions>
 struct multi_reduction_operations
