@@ -143,6 +143,9 @@ Vector<space, data_t> nonpositive_part(
 /**
  * \brief
  * Tensor inner product, aka dot product
+ * @param tensor_A First tensor; its shape must match tensor_B.
+ * @param tensor_B Second tensor in the same execution space.
+ * @return Inner product, or zero for empty tensors; the fallback sums products without conjugation.
  */
 
 template <size_t dimension, execution_space space, typename data_t>
@@ -196,13 +199,24 @@ data_t inner_product(
     return ::boba::detail::eigen_inner_product(tensor_A_view, tensor_B_view);
   }
 
-  data_t value = data_t{0};
-  ::boba::sum_reduce<space>(value, index_t(0), tensor_A_view.size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<data_t> & local_value)
+  if constexpr (std::is_same_v<data_t, real_type_t<data_t>>)
   {
-    local_value += tensor_A_view(i) * tensor_B_view(i);
-  });
-
-  return value;
+    const auto [product_sum] = boba::multi_transform_reduce<space, detail::reduction_t::sum>(tensor_A.size(),
+      [] __boba_host_device__(data_t a, data_t b) { return Array<data_t, 1>{{a * b}}; },
+      tensor_A.const_data(), tensor_B.const_data());
+    return product_sum;
+  }
+  else
+  {
+    using real_data_t = real_type_t<data_t>;
+    const auto [real_sum, imag_sum] = boba::multi_transform_reduce<space, detail::reduction_t::sum, detail::reduction_t::sum>(
+      tensor_A.size(), [] __boba_host_device__(data_t a, data_t b)
+      {
+        const auto product = a * b;
+        return Array<real_data_t, 2>{{boba::real(product), boba::imag(product)}};
+      }, tensor_A.const_data(), tensor_B.const_data());
+    return data_t{real_sum, imag_sum};
+  }
 }
 
 /**
@@ -1794,6 +1808,9 @@ auto norm_frobenius(Vector<space, data_t> const& vector)
 /**
  * \brief
  * Infinity norm difference between two tensors.
+ * @param tensor_A First tensor; its shape must match tensor_B.
+ * @param tensor_B Second tensor in the same execution space.
+ * @return Largest absolute entry difference, or zero for empty tensors.
  */
 
 template <size_t dimension, execution_space space, typename data_t>
@@ -1810,18 +1827,10 @@ norm_difference_inf(
     throw std::length_error("Tensor shapes must match for norm_difference_inf.");
   }
 
-  auto tensor_A_data = tensor_A.const_data();
-  auto tensor_B_data = tensor_B.const_data();
-
-  real_data_t difference_norm = 0.0;
-
-  ::boba::max_reduce<space>(difference_norm, 0_z, tensor_A.size(), [=] __boba_host_device__(index_t i, max_reducer_operator<real_data_t> & local_difference_norm)
-  {
-    auto local_value = boba::abs(tensor_B_data[i] - tensor_A_data[i]);
-    local_difference_norm.max(local_value);
-  });
-
-  return difference_norm;
+  const auto [maximum_difference] = boba::multi_transform_reduce<space, detail::reduction_t::max>(tensor_A.size(),
+    [] __boba_host_device__(data_t a, data_t b) { return Array<real_data_t, 1>{{boba::abs(b - a)}}; },
+    tensor_A.const_data(), tensor_B.const_data());
+  return boba::max(real_data_t{0}, maximum_difference);
 }
 
 template <size_t dimension, execution_space lhs_space, execution_space rhs_space, typename data_t>
@@ -1894,6 +1903,9 @@ auto norm_difference_inf(
 /**
  * \brief
  * Frobenius norm difference between two tensors.
+ * @param tensor_A First tensor; its shape must match tensor_B.
+ * @param tensor_B Second tensor in the same execution space.
+ * @return Square root of the sum of squared absolute entry differences; zero for empty tensors.
  */
 
 template <size_t dimension, execution_space space, typename data_t>
@@ -1906,20 +1918,16 @@ norm_difference_frobenius(
   using real_data_t = typename Tensor<dimension, space, data_t>::real_data_t;
 
   if (not(tensor_A.sizes() == tensor_B.sizes()))
-    throw std::length_error("Tensor shapes must match for norm_difference_frobenius.");
-
-  auto tensor_A_data = tensor_A.const_data();
-  auto tensor_B_data = tensor_B.const_data();
-
-  auto value = real_data_t(0.0);
-
-  ::boba::sum_reduce<space>(value, index_t(0), tensor_A.size(), [=] __boba_host_device__(index_t i, sum_reducer_operator<real_data_t> & local_value)
   {
-    auto difference = boba::abs(tensor_B_data[i] - tensor_A_data[i]);
-    local_value += difference * difference;
-  });
-
-  return boba::sqrt(value);
+    throw std::length_error("Tensor shapes must match for norm_difference_frobenius.");
+  }
+  const auto [squared_difference_sum] = boba::multi_transform_reduce<space, detail::reduction_t::sum>(tensor_A.size(),
+    [] __boba_host_device__(data_t a, data_t b)
+    {
+      const auto difference = boba::abs(b - a);
+      return Array<real_data_t, 1>{{difference * difference}};
+    }, tensor_A.const_data(), tensor_B.const_data());
+  return boba::sqrt(squared_difference_sum);
 }
 
 template <size_t dimension, execution_space lhs_space, execution_space rhs_space, typename data_t>

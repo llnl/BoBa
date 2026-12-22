@@ -337,6 +337,7 @@ void check_csr_backend(double tolerance, bool& check)
 
 /**
  * \brief Exercises all initial sparse matrix formats against dense storage.
+ * Checks CSR ordering before and after backend copies; swapping two columns must make the row unsorted.
  */
 int main()
 {
@@ -436,6 +437,11 @@ int main()
   auto unsorted_columns = unsorted_csr.m_column_indices.view();
   std::swap(unsorted_columns(0), unsorted_columns(1));
   pass_or_fail_bool(check, !unsorted_csr.is_sorted());
+  // The row-offset reduction must preserve sorted/unsorted decisions after moving storage to the backend.
+  const boba::CSRMatrix<boba::default_execution_space, double> backend_csr(csr);
+  const boba::CSRMatrix<boba::default_execution_space, double> backend_unsorted_csr(unsorted_csr);
+  pass_or_fail_bool(check, backend_csr.is_sorted());
+  pass_or_fail_bool(check, !backend_unsorted_csr.is_sorted());
 
   // Mutable views update values in place; indices stay read-only.
   auto scaled_csr = csr;

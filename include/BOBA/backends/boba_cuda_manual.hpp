@@ -6,6 +6,9 @@
 #include "BOBA/backends/boba_cuda.hpp"
 #include "BOBA/backends/boba_hip.hpp"
 
+#include <type_traits>
+#include <utility>
+
 // -----------------------------------------------------
 // Definitions
 // -----------------------------------------------------
@@ -513,6 +516,173 @@ inline std::invoke_result_t<operation_t, data_t> reduction_driver(const data_t* 
   boba_error("This function requires BOBA_CUDA=1 or BOBA_HIP=1");
   return operation_result_t{0};
 #endif
+}
+
+/** @brief Componentwise identities and combinations for a compile-time list of scalar reductions. */
+template <reduction_t... reductions>
+struct multi_reduction_operations
+{
+  static constexpr size_t count = sizeof...(reductions);
+
+  /** @brief Returns one neutral value per reduction, in template argument order. */
+  template <typename T>
+  __boba_host_device__ static Array<T, count> identity()
+  {
+    return {{reduction_identity<reductions, T>()...}};
+  }
+
+  /** @brief Combines a candidate into a scalar accumulator with the selected operation. */
+  template <reduction_t reduction, typename T>
+  __boba_host_device__ static void combine_scalar(T& accumulator, T candidate)
+  {
+    if constexpr (reduction == reduction_t::sum)
+    {
+      accumulator += candidate;
+    }
+    else if constexpr (reduction == reduction_t::min)
+    {
+      accumulator = boba::min(accumulator, candidate);
+    }
+    else
+    {
+      accumulator = boba::max(accumulator, candidate);
+    }
+  }
+
+  /** @brief Combines matching candidate components into accumulators; indices enumerate all outputs. */
+  template <typename T, size_t... indices>
+  __boba_host_device__ static void combine(Array<T, count>& accumulator, const Array<T, count>& candidate,
+                                         std::index_sequence<indices...>)
+  {
+    (combine_scalar<reductions>(accumulator[indices], candidate[indices]), ...);
+  }
+
+#if defined(BOBA_CUDA) || defined(BOBA_HIP)
+  /**
+   * @brief Reduces one component across a block; all threads must participate.
+   * @return Block aggregate in thread zero. Synchronizes before reusing the scalar reducer's shared storage.
+   */
+  template <reduction_t reduction, typename T>
+  __device__ static T block_component(T value)
+  {
+    // Normalize integer types to overloads supported by CUDA and HIP shuffles.
+    using shuffle_t = std::conditional_t<std::is_integral_v<T>,
+      std::conditional_t<(sizeof(T) <= sizeof(int)),
+        std::conditional_t<std::is_signed_v<T>, int, unsigned int>,
+        std::conditional_t<std::is_signed_v<T>, long long, unsigned long long>>, T>;
+    const T result = static_cast<T>(block_reduce<reduction>(static_cast<shuffle_t>(value)));
+    __syncthreads();
+    return result;
+  }
+
+  /** @brief Reduces all components across a block; thread zero receives the aggregates. All threads participate. */
+  template <typename T, size_t... indices>
+  __device__ static Array<T, count> block(const Array<T, count>& values, std::index_sequence<indices...>)
+  {
+    return {{block_component<reductions>(values[indices])...}};
+  }
+#endif
+};
+
+#if defined(BOBA_CUDA) || defined(BOBA_HIP)
+/**
+ * @brief Phase one: maps equal-length input arrays once per index and writes one partial array per block.
+ * All pointers address device memory; operation returns one scalar per operation in operations_t.
+ * Launch with 512 threads per block, compatible with CUDA warps and HIP wavefronts.
+ */
+template <typename operations_t, typename result_t, typename operation_t, typename... data_t>
+__global__ void multi_reduce_workspace(index_t size, result_t* workspace, operation_t operation, const data_t*... data)
+{
+  using scalar_t = typename result_t::value_type;
+  auto partial = operations_t::template identity<scalar_t>();
+  const index_t stride = static_cast<index_t>(blockDim.x) * gridDim.x;
+  for (index_t i = static_cast<index_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < size; i += stride)
+  {
+    operations_t::combine(partial, operation(data[i]...), std::make_index_sequence<operations_t::count>{});
+  }
+  const auto reduced = operations_t::block(partial, std::make_index_sequence<operations_t::count>{});
+  if (threadIdx.x == 0)
+  {
+    workspace[blockIdx.x] = reduced;
+  }
+}
+
+/**
+ * @brief Phase two: combines workspace partials without reapplying the input transformation.
+ * Launch one 512-thread block; result receives the final array in device memory.
+ */
+template <typename operations_t, typename result_t>
+__global__ void multi_reduce_final(index_t blocks, const result_t* workspace, result_t* result)
+{
+  auto partial = operations_t::template identity<typename result_t::value_type>();
+  for (index_t i = threadIdx.x; i < blocks; i += blockDim.x)
+  {
+    operations_t::combine(partial, workspace[i], std::make_index_sequence<operations_t::count>{});
+  }
+  const auto reduced = operations_t::block(partial, std::make_index_sequence<operations_t::count>{});
+  if (threadIdx.x == 0)
+  {
+    *result = reduced;
+  }
+}
+#endif
+
+
+/**
+ * @brief Reduces equal-length device arrays into block partials, then final values using two kernels.
+ * @tparam space CUDA or HIP execution space matching this build.
+ * @tparam operations_t Compile-time component reduction operations.
+ * @param size Nonzero common array length.
+ * @param blocks Workspace block count, between one and reduction_block_size.
+ * @param threads Threads per block; must be 512 to match the kernel contracts.
+ * @param operation Pure device-callable map returning one scalar per reduction.
+ * @param data Device input arrays, each containing size elements.
+ * @return Final reduction array copied to the host after both phases complete.
+ */
+template <execution_space space, typename operations_t, typename operation_t, typename... data_t>
+auto multi_reduction_driver(index_t size, index_t blocks, index_t threads, operation_t operation, const data_t*... data)
+  -> std::invoke_result_t<operation_t, data_t...>
+{
+  using result_t = std::invoke_result_t<operation_t, data_t...>;
+  using scalar_t = typename result_t::value_type;
+  auto result = operations_t::template identity<scalar_t>();
+  static_assert((std::is_integral_v<scalar_t> && sizeof(scalar_t) <= sizeof(unsigned long long)) ||
+                std::is_same_v<scalar_t, float> || std::is_same_v<scalar_t, double>,
+                "GPU reductions support integers up to 64 bits, float, and double");
+#if defined(BOBA_CUDA)
+  static_assert(space == execution_space::CUDA, "This build requires CUDA input arrays");
+  result_t* workspace = nullptr;
+  cuda_assert(cudaMalloc(reinterpret_cast<void**>(&workspace), (blocks + 1) * sizeof(result_t)));
+  result_t* device_result = workspace + blocks;
+  void* arguments[] = {&size, &workspace, &operation, &data...};
+  cuda_assert(cudaLaunchKernel(
+    reinterpret_cast<const void*>(multi_reduce_workspace<operations_t, result_t, operation_t, data_t...>),
+    dim3(static_cast<unsigned int>(blocks)), dim3(static_cast<unsigned int>(threads)), arguments, 0, 0));
+  auto workspace_blocks = blocks;
+  void* final_arguments[] = {&workspace_blocks, &workspace, &device_result};
+  cuda_assert(cudaLaunchKernel(
+    reinterpret_cast<const void*>(multi_reduce_final<operations_t, result_t>),
+    dim3(1), dim3(static_cast<unsigned int>(threads)), final_arguments, 0, 0));
+  cuda_assert(cudaMemcpy(&result, device_result, sizeof(result_t), cudaMemcpyDeviceToHost));
+  cuda_assert(cudaFree(workspace));
+#elif defined(BOBA_HIP)
+  static_assert(space == execution_space::HIP, "This build requires HIP input arrays");
+  result_t* workspace = nullptr;
+  hip_assert(hipMalloc(reinterpret_cast<void**>(&workspace), (blocks + 1) * sizeof(result_t)));
+  result_t* device_result = workspace + blocks;
+  hipLaunchKernelGGL((multi_reduce_workspace<operations_t, result_t, operation_t, data_t...>),
+    dim3(static_cast<unsigned int>(blocks)), dim3(static_cast<unsigned int>(threads)),
+    0, 0, size, workspace, operation, data...);
+  hip_assert(hipGetLastError());
+  hipLaunchKernelGGL((multi_reduce_final<operations_t, result_t>),
+    dim3(1), dim3(static_cast<unsigned int>(threads)), 0, 0, blocks, workspace, device_result);
+  hip_assert(hipGetLastError());
+  hip_assert(hipMemcpy(&result, device_result, sizeof(result_t), hipMemcpyDeviceToHost));
+  hip_assert(hipFree(workspace));
+#else
+  static_assert(space == host_space, "GPU reduction requires a CUDA or HIP build");
+#endif
+  return result;
 }
 
 /**

@@ -558,35 +558,30 @@ struct Tensor
   /**
    * Returns the largest of the relative elementwise differences between this and rhs.
    * $$ value = \max\limits_i |a_i - r_i| / ( (|a_i| + |r_i|) / 2 )  $$
+   * @param rhs Tensor with the same shape and execution space.
+   * @return Maximum relative difference; zero for empty tensors or when all pairs are skipped.
+   * Pairs with either magnitude tiny are skipped to preserve the near-zero convention.
    */
 
   real_data_t max_pointwise_relative_difference(Tensor const& rhs) const
   {
     BOBA_CALI_OBJECT_MARK
     if (not(sizes() == rhs.sizes()))
-      throw std::length_error("Tensor shapes must match for max_pointwise_relative_difference.");
-
-    data_const_pointer this_data = this->const_data();
-    data_const_pointer rhs_data = rhs.const_data();
-
-    real_data_t pointwise_relative_difference = 0.0;
-
-    ::boba::max_reduce<space>(pointwise_relative_difference, index_t(0), size(), [=] __boba_host_device__(index_t i, max_reducer_operator<real_data_t> & local_pointwise_relative_difference)
     {
-      data_t x_rhs = rhs_data[i];
-      data_t x_this = this_data[i];
-      bool is_near_zero = is_tiny(abs(x_rhs)) or is_tiny(abs(x_this));
-      if (not(is_near_zero))
+      throw std::length_error("Tensor shapes must match for max_pointwise_relative_difference.");
+    }
+    const auto [maximum_relative_difference] = boba::multi_transform_reduce<space, detail::reduction_t::max>(size(),
+      [] __boba_host_device__(data_t x_this, data_t x_rhs)
       {
-        real_data_t local_difference = abs(x_rhs - x_this);
-        real_data_t local_average = (abs(x_rhs) + abs(x_this)) / static_cast<real_data_t>(2.0);
-
-        real_data_t local_relative_difference = local_difference / local_average;
-        local_pointwise_relative_difference.max(local_relative_difference);
-      }
-    });
-
-    return pointwise_relative_difference;
+        if (is_tiny(abs(x_rhs)) or is_tiny(abs(x_this)))
+        {
+          return Array<real_data_t, 1>{{real_data_t{0}}};
+        }
+        const real_data_t difference = abs(x_rhs - x_this);
+        const real_data_t average = (abs(x_rhs) + abs(x_this)) / static_cast<real_data_t>(2.0);
+        return Array<real_data_t, 1>{{difference / average}};
+      }, const_data(), rhs.const_data());
+    return boba::max(real_data_t{0}, maximum_relative_difference);
   }
 
   template <::boba::execution_space rhs_space>

@@ -4,6 +4,8 @@
 
 #include "BOBA/boba.hpp"
 
+#include <vector>
+
 namespace boba
 {
 
@@ -310,6 +312,65 @@ auto transform_reduce(const data_t* data, index_t size, operation_t operation)
     }
     return result;
   }
+}
+
+/**
+ * @brief Maps values from equal-length arrays to multiple scalar reductions using two phases.
+ * @tparam space Execution space shared by all input arrays.
+ * @tparam reductions One sum/min/max operation per output; the pack also defines the output count.
+ * @param size Common input length. No pointers are dereferenced for empty input.
+ * @param operation Pure lambda called as operation(data0[i], data1[i], ...), device-callable on GPUs.
+ * It must return boba::Array<T, sizeof...(reductions)> with a common real arithmetic scalar type T.
+ * @param data One or more contiguous arrays, each with size elements accessible in space.
+ * Input element types may differ; sizes and pointer accessibility are caller preconditions.
+ * @return Host array of reduced values in template argument order; identities for empty input.
+ * Nonempty inputs reduce to block partials in a workspace, then reduce those partials to final values.
+ * CUDA/HIP use two kernels and a blocking result copy; CPU executes both phases sequentially.
+ * No transformed input array is stored. Floating sums may differ with reduction order.
+ * For example, multi_transform_reduce<space, sum, max>(n, map, x, y) with
+ * map(a,b) = Array<double,2>{{a*b, abs(a-b)}} returns a dot product and maximum absolute difference.
+ */
+template <execution_space space, detail::reduction_t... reductions, typename operation_t, typename... data_t>
+auto multi_transform_reduce(index_t size, operation_t operation, const data_t*... data)
+  -> std::invoke_result_t<operation_t, data_t...>
+{
+  static_assert(sizeof...(data_t) > 0, "At least one input array is required");
+  static_assert(sizeof...(reductions) > 0, "At least one reduction is required");
+  static_assert(((reductions == detail::reduction_t::sum || reductions == detail::reduction_t::min ||
+                 reductions == detail::reduction_t::max) && ...), "Unsupported reduction operation");
+  using result_t = std::invoke_result_t<operation_t, data_t...>;
+  using scalar_t = typename result_t::value_type;
+  using operations_t = detail::multi_reduction_operations<reductions...>;
+  static_assert(std::is_same_v<result_t, Array<scalar_t, sizeof...(reductions)>>,
+                "The lambda must return boba::Array with one element per reduction");
+  static_assert(std::is_arithmetic_v<scalar_t> && !std::is_same_v<scalar_t, bool>,
+                "Reduction outputs must use a real arithmetic scalar type other than bool");
+  auto result = operations_t::template identity<scalar_t>();
+  if (size == 0)
+  {
+    return result;
+  }
+  constexpr index_t threads = 512;
+  const index_t blocks = boba::min(index_t(1) + (size - 1) / threads,
+                                  static_cast<index_t>(detail::reduction_block_size));
+  if constexpr (space == host_space)
+  {
+    std::vector<result_t> workspace(blocks, result);
+    for (index_t i = 0; i < size; ++i)
+    {
+      operations_t::combine(workspace[(i / threads) % blocks], operation(data[i]...),
+                            std::make_index_sequence<sizeof...(reductions)>{});
+    }
+    for (const auto& partial : workspace)
+    {
+      operations_t::combine(result, partial, std::make_index_sequence<sizeof...(reductions)>{});
+    }
+  }
+  else
+  {
+    return detail::multi_reduction_driver<space, operations_t>(size, blocks, threads, operation, data...);
+  }
+  return result;
 }
 
 #if defined(BOBA_RAJA)

@@ -91,6 +91,8 @@ Vector<space, index_t> linearize_index_lists(Array<Vector<space, index_t>, dimen
 
 /**
  * \brief Returns true when \p keys is strictly increasing; runs in \p space.
+ * @param keys Contiguous keys to compare; fewer than two keys are ordered by convention.
+ * @return True if every adjacent pair is strictly increasing.
  */
 template <execution_space space>
 bool keys_strictly_increasing(Vector<space, index_t> const& keys)
@@ -100,16 +102,12 @@ bool keys_strictly_increasing(Vector<space, index_t> const& keys)
   {
     return true;
   }
-  const auto keys_view = keys.const_view();
-  index_t const* key_data = keys_view.data();
-  index_t number_out_of_order = 0;
-  ::boba::sum_reduce<space>(number_out_of_order, index_t(1), n, [=] __boba_host_device__(index_t entry, sum_reducer_operator<index_t> & local_count)
-  {
-    if (!(key_data[entry - 1] < key_data[entry]))
+  const auto* key_data = keys.const_data();
+  const auto [number_out_of_order] = boba::multi_transform_reduce<space, detail::reduction_t::sum>(n - 1,
+    [] __boba_host_device__(index_t previous, index_t current)
     {
-      local_count += index_t(1);
-    }
-  });
+      return Array<index_t, 1>{{static_cast<index_t>(!(previous < current))}};
+    }, key_data, key_data + 1);
   return number_out_of_order == 0;
 }
 

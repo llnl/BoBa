@@ -95,7 +95,165 @@ void check_transform_reductions(bool& check, boba::index_t size)
 }
 
 /**
- * @brief Runs reduction comparisons against analytic formulas and independent host results.
+ * @brief Checks fused reductions of three input types against independent scalar references.
+ * @param check Accumulated status, updated by comparisons of small integer-valued results.
+ * @param size Common array length; existing CI covers zero, one, partial blocks, and grid-stride traversal.
+ * Two sums exercise repeated use of shared block storage; positive minima and negative maxima detect
+ * incorrect padding identities. Nonlinear maps detect accidental transformation of workspace partials.
+ * Migrated tensor reductions are compared against host formulas, including the near-zero skip convention.
+ * At CI sizes every double reference is an exactly representable integer; 1e-13 rejects any unit error.
+ */
+template <boba::execution_space test_space>
+void check_multi_transform_reductions(bool& check, boba::index_t size)
+{
+  using reduction = boba::detail::reduction_t;
+  boba::Vector<boba::host_space, float> x({size});
+  boba::Vector<boba::host_space, double> y({size});
+  boba::Vector<boba::host_space, int> z({size});
+  auto x_view = x.view();
+  auto y_view = y.view();
+  auto z_view = z.view();
+  boba::Array<double, 4> expected{{0.0, 0.0, boba::highest_value<double>(), boba::lowest_value<double>()}};
+  long long expected_integer_sum = 0;
+  long long expected_integer_min = boba::highest_value<long long>();
+  double expected_dot = 0.0;
+  double expected_square_sum = 0.0;
+  double expected_difference_square_sum = 0.0;
+  double expected_difference_max = 0.0;
+  double expected_relative_max = 0.0;
+  int expected_integer_dot = 0;
+  for (boba::index_t i = 0; i < size; ++i)
+  {
+    const int a = static_cast<int>(i % 7) - 3;
+    const int b = static_cast<int>(i % 5) + 1;
+    const int c = static_cast<int>(i % 3) - 1;
+    x_view(i) = static_cast<float>(a);
+    y_view(i) = static_cast<double>(b);
+    z_view(i) = c;
+    expected[0] += static_cast<double>(a * b + c * c + 3);
+    expected[1] += static_cast<double>((a - b) * (a - b) + c);
+    expected[2] = std::min(expected[2], static_cast<double>(std::abs(a - b) + std::abs(c) + 1));
+    expected[3] = std::max(expected[3], -static_cast<double>(a * a + b * b + c * c + 1));
+    const long long integer_value = static_cast<long long>(c) - 5;
+    expected_integer_sum += integer_value;
+    expected_integer_min = std::min(expected_integer_min, integer_value);
+    expected_dot += static_cast<double>(a * b);
+    expected_square_sum += static_cast<double>(a * a + 3);
+    expected_difference_square_sum += static_cast<double>((a - b) * (a - b));
+    expected_difference_max = std::max(expected_difference_max, static_cast<double>(std::abs(a - b)));
+    if (a != 0)
+    {
+      expected_relative_max = std::max(expected_relative_max,
+        2.0 * static_cast<double>(std::abs(a - b)) / static_cast<double>(std::abs(a) + std::abs(b)));
+    }
+    expected_integer_dot += c * c;
+  }
+  const boba::Vector<test_space, float> input_x(x);
+  const boba::Vector<test_space, double> input_y(y);
+  const boba::Vector<test_space, int> input_z(z);
+  const double offset = 3.0;
+  /** @brief Maps three scalar values to two sums, a positive minimum, and a negative maximum without side effects. */
+  const auto map = [offset] __boba_host_device__(float a, double b, int c)
+  {
+    const double first = static_cast<double>(a);
+    const double difference = first - b;
+    const double third = static_cast<double>(c);
+    return boba::Array<double, 4>{{first * b + third * third + offset,
+      difference * difference + third, boba::abs(difference) + boba::abs(third) + 1.0,
+      -(first * first + b * b + third * third + 1.0)}};
+  };
+  const auto result = boba::multi_transform_reduce<test_space, reduction::sum, reduction::sum, reduction::min, reduction::max>(
+    size, map, input_x.const_data(), input_y.const_data(), input_z.const_data());
+  for (size_t component = 0; component < expected.size(); ++component)
+  {
+    pass_or_fail(check, result[component] - expected[component], 1.0e-13);
+  }
+
+  // Two inputs and one output reduce to a dot product; the workspace must not reuse the input map.
+  const auto [dot] = boba::multi_transform_reduce<test_space, reduction::sum>(size,
+    [] __boba_host_device__(float a, double b) { return boba::Array<double, 1>{{static_cast<double>(a) * b}}; },
+    input_x.const_data(), input_y.const_data());
+  pass_or_fail(check, dot - expected_dot, 1.0e-13);
+
+  // A single input/output covers the unary special case with a nonlinear transformation.
+  const auto [square_sum] = boba::multi_transform_reduce<test_space, reduction::sum>(size,
+    [] __boba_host_device__(float a)
+    {
+      const double value = static_cast<double>(a);
+      return boba::Array<double, 1>{{value * value + 3.0}};
+    },
+    input_x.const_data());
+  pass_or_fail(check, square_sum - expected_square_sum, 1.0e-13);
+
+  // Signed 64-bit outputs exercise shuffle type normalization and negative sums independently of floating point.
+  const auto [integer_sum, integer_min] = boba::multi_transform_reduce<test_space, reduction::sum, reduction::min>(size,
+    [] __boba_host_device__(int c)
+    {
+      const long long value = static_cast<long long>(c) - 5;
+      return boba::Array<long long, 2>{{value, value}};
+    }, input_z.const_data());
+  pass_or_fail_bool(check, integer_sum == expected_integer_sum);
+  pass_or_fail_bool(check, integer_min == expected_integer_min);
+
+  const boba::Vector<test_space, double> double_x(input_x);
+  pass_or_fail(check, boba::norm_difference_inf(double_x, input_y) - expected_difference_max, 1.0e-13);
+  pass_or_fail(check, boba::norm_difference_frobenius(double_x, input_y) - std::sqrt(expected_difference_square_sum), 1.0e-13);
+  pass_or_fail(check, double_x.max_pointwise_relative_difference(input_y) - expected_relative_max, 1.0e-13);
+  pass_or_fail(check, double_x.max_pointwise_relative_difference(double_x), 1.0e-13);
+  // Integer inputs force the CUDA inner-product fallback rather than the vendor BLAS path.
+  pass_or_fail_bool(check, boba::inner_product(input_z, input_z) == expected_integer_dot);
+
+  // Null empty arrays are valid; the lambda must never execute, and each output keeps its own identity.
+  const auto [empty_sum, empty_second_sum, empty_min, empty_max] =
+    boba::multi_transform_reduce<test_space, reduction::sum, reduction::sum, reduction::min, reduction::max>(
+    0, map, static_cast<const float*>(nullptr), static_cast<const double*>(nullptr), static_cast<const int*>(nullptr));
+  pass_or_fail(check, empty_sum, 1.0e-13);
+  pass_or_fail(check, empty_second_sum, 1.0e-13);
+  pass_or_fail(check, empty_min - boba::highest_value<double>(), 1.0e-13);
+  pass_or_fail(check, empty_max - boba::lowest_value<double>(), 1.0e-13);
+}
+
+/**
+ * @brief Checks permutation-space conversion and complex tensor differences against analytic results.
+ * @param check Accumulated test status.
+ * Swapping two entries of a three-entry permutation creates exactly two mismatches.
+ * Complex vectors [1+2i, -3+4i] and zero have difference norms 5 and sqrt(30).
+ * A 1e-13 tolerance allows rounding in square roots; counts are compared exactly.
+ */
+void check_migrated_reduction_edges(bool& check)
+{
+  boba::PermutationMatrix<boba::host_space, boba::index_t> original({3});
+  auto original_view = original.view();
+  original_view(0) = 0;
+  original_view(1) = 1;
+  original_view(2) = 2;
+  auto swapped = original;
+  auto swapped_view = swapped.view();
+  swapped_view(0) = 1;
+  swapped_view(1) = 0;
+  boba::PermutationMatrix<space, boba::index_t> device_original(original);
+  boba::PermutationMatrix<space, boba::index_t> device_swapped(swapped);
+  pass_or_fail_bool(check, device_original.norm_difference(device_swapped) == 2);
+  pass_or_fail_bool(check, device_original.norm_difference(swapped) == 2);
+  pass_or_fail_bool(check, original.norm_difference(device_swapped) == 2);
+  pass_or_fail_bool(check, device_original.norm_difference(device_original) == 0);
+  boba::PermutationMatrix<space, boba::index_t> empty({0});
+  pass_or_fail_bool(check, empty.norm_difference(empty) == 0);
+
+  boba::Vector<boba::host_space, boba::complex<double>> complex_input({2});
+  auto complex_view = complex_input.view();
+  complex_view(0) = {1.0, 2.0};
+  complex_view(1) = {-3.0, 4.0};
+  const boba::Vector<space, boba::complex<double>> device_complex(complex_input);
+  boba::Vector<space, boba::complex<double>> zero({2});
+  zero.fill_with_zeros();
+  pass_or_fail(check, boba::norm_difference_inf(device_complex, zero) - 5.0, 1.0e-13);
+  pass_or_fail(check, boba::norm_difference_frobenius(device_complex, zero) - std::sqrt(30.0), 1.0e-13);
+  pass_or_fail(check, device_complex.max_pointwise_relative_difference(zero), 1.0e-13);
+}
+
+/**
+ * @brief Runs scalar and multi-output reduction comparisons against analytic formulas and independent host results.
  * @param argc Number of command-line arguments.
  * @param argv Arguments, including optional -n input length.
  * @return final_check status after initializing and finalizing the BoBa runtime.
@@ -124,6 +282,12 @@ int main(int argc, char* argv[])
   args.parse_check();
 
   check_transform_reductions(check, N);
+  check_multi_transform_reductions<space>(check, N);
+  check_migrated_reduction_edges(check);
+  if constexpr (space != boba::host_space)
+  {
+    check_multi_transform_reductions<boba::host_space>(check, N);
+  }
 
   {
     std::cout << " sum_{i=0}^{N} i " << std::endl;

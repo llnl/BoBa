@@ -361,6 +361,7 @@ void compute_phi(
  * \param[in,out] phi_factors Work matrices for multiplicative updates.
  * \param[in,out] slack_factors Work matrices for active-set corrections.
  * \return The fitted CP model with normalized factor columns.
+ * KKT convergence uses the maximum elementwise violation across the absorbed factor and phi.
  */
 template <typename tensor_t, size_t dimension, execution_space space, typename data_t>
 CanonicalPolyadicDecomposition<dimension, space, data_t> fit_impl(
@@ -436,14 +437,12 @@ CanonicalPolyadicDecomposition<dimension, space, data_t> fit_impl(
       {
         compute_phi(tensor, mode, model, absorbed_factor, parameters.prediction_floor, phi);
 
-        data_t kkt_violation{};
-        const auto phi_view = phi.const_view();
-        const auto absorbed_const_view = absorbed_factor.const_view();
-        ::boba::max_reduce<space>(kkt_violation, 0_z, absorbed_factor.size(), [=] __boba_host_device__(index_t flat, max_reducer_operator<data_t> & local_max)
-        {
-          const auto ij = absorbed_const_view.multiindex(flat);
-          local_max.max(::boba::abs(::boba::min(absorbed_const_view(ij), static_cast<data_t>(1) - phi_view(ij))));
-        });
+        const auto [maximum_violation] = boba::multi_transform_reduce<space, detail::reduction_t::max>(absorbed_factor.size(),
+          [] __boba_host_device__(data_t absorbed, data_t phi_value)
+          {
+            return Array<data_t, 1>{{boba::abs(boba::min(absorbed, static_cast<data_t>(1) - phi_value))}};
+          }, absorbed_factor.const_data(), phi.const_data());
+        const data_t kkt_violation = boba::max(data_t{0}, maximum_violation);
 
         if (kkt_violation < parameters.tolerance)
         {
@@ -451,6 +450,7 @@ CanonicalPolyadicDecomposition<dimension, space, data_t> fit_impl(
         }
 
         converged = false;
+        const auto phi_view = phi.const_view();
         ::boba::loop<space, 2>(absorbed_factor.sizes(), [=] __boba_host_device__(Array<index_t, 2> ij)
         {
           absorbed_view(ij) *= phi_view(ij);

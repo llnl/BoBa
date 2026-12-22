@@ -620,6 +620,7 @@ struct DMRGCross
    * @param u_in Existing basis vectors.
    * @param uadd_in Candidate columns to orthogonalize and append.
    * @return Concatenated orthogonalized basis on the host.
+   * Reorthogonalization decisions compare the host column-norm arrays in host_space.
    */
   template <::boba::execution_space space>
   [[nodiscard]]
@@ -676,15 +677,11 @@ struct DMRGCross
         norm_uadd_view(ij[1]) += ::boba::pow(uadd_view(ij), 2.0);
       });
 
-      size_t columns_requiring_reorthogonalization = 0;
-
-      ::boba::sum_reduce<space>(columns_requiring_reorthogonalization, 0_z, norm_unew.size(), [=] __boba_host_device__(index_t i, boba::sum_reducer_operator<size_t> & local_value)
-      {
-        if (norm_unew_view(i) <= norm_reduction_threshold * norm_uadd_view(i))
+      const auto [columns_requiring_reorthogonalization] = boba::multi_transform_reduce<host_space, detail::reduction_t::sum>(
+        norm_unew.size(), [=](data_t new_norm, data_t added_norm)
         {
-          local_value += 1;
-        }
-      });
+          return Array<size_t, 1>{{static_cast<size_t>(new_norm <= norm_reduction_threshold * added_norm)}};
+        }, norm_unew.const_data(), norm_uadd.const_data());
 
       reorthogonalize_again = (columns_requiring_reorthogonalization > 0);
 

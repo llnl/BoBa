@@ -290,24 +290,31 @@ struct CSRMatrix
    * should only invoke it inside `boba_assert`, i.e. in debug builds.
    *
    * \return `true` when every row is sorted with no duplicate columns.
+   * Row-offset pairs define independent scans; the reduction counts unsorted rows.
    */
   [[nodiscard]]
   bool is_sorted() const
   {
-    auto const this_view = const_view();
-    index_t unsorted_rows = 0;
-    ::boba::sum_reduce<space>(unsorted_rows, index_t(0), m_rows, [=] __boba_host_device__(index_t i, sum_reducer_operator<index_t> & local_unsorted)
+    if (m_rows == 0)
     {
-      bool sorted = true;
-      for (auto k = this_view.row_begin(i) + 1; sorted && k < this_view.row_end(i); ++k)
+      return true;
+    }
+    const auto* offsets = m_row_offsets.const_data();
+    const auto* columns = m_column_indices.const_data();
+    /** @brief Returns one for an unsorted row; begin/end delimit a valid range of captured column indices. */
+    const auto unsorted_row = [=] __boba_host_device__(std::int64_t begin, std::int64_t end)
+    {
+      for (auto k = begin + 1; k < end; ++k)
       {
-        sorted = this_view.column_index(k - 1) < this_view.column_index(k);
+        if (!(columns[k - 1] < columns[k]))
+        {
+          return Array<index_t, 1>{{index_t{1}}};
+        }
       }
-      if (!sorted)
-      {
-        local_unsorted += index_t(1);
-      }
-    });
+      return Array<index_t, 1>{{index_t{0}}};
+    };
+    const auto [unsorted_rows] = boba::multi_transform_reduce<space, detail::reduction_t::sum>(
+      m_rows, unsorted_row, offsets, offsets + 1);
     return unsorted_rows == 0;
   }
 

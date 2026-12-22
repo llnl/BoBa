@@ -134,6 +134,8 @@ struct PermutationMatrix : Tensor<1, space, _data_t>
   /**
    * \brief
    * Returns the number of mismatched entries
+   * @param rhs Permutation with the same shape; copied into this execution space when needed.
+   * @return Count of unequal permutation entries, or zero for empty permutations.
    */
 
   template <execution_space rhs_space>
@@ -141,22 +143,23 @@ struct PermutationMatrix : Tensor<1, space, _data_t>
   {
     BOBA_CALI_OBJECT_MARK
     if (not(this->sizes() == rhs.sizes()))
-      throw std::length_error("matrix shapes must match.");
-
-    auto rhs_data = rhs.data();
-    auto this_data = this->data();
-
-    data_t error_norm = 0.0;
-
-    ::boba::sum_reduce<boba::default_execution_space>(error_norm, index_t(0), rows(), [=] __boba_host_device__(index_t i, sum_reducer_operator<data_t> & _error_norm)
     {
-      if (rhs_data[i] != this_data[i])
-      {
-        _error_norm += 1;
-      }
-    });
-
-    return error_norm;
+      throw std::length_error("matrix shapes must match.");
+    }
+    if constexpr (space != rhs_space)
+    {
+      auto rhs_in_space = PermutationMatrix<space, data_t>(rhs);
+      return norm_difference(rhs_in_space);
+    }
+    else
+    {
+      const auto [mismatch_count] = boba::multi_transform_reduce<space, detail::reduction_t::sum>(rows(),
+        [] __boba_host_device__(data_t a, data_t b)
+        {
+          return Array<size_t, 1>{{static_cast<size_t>(a != b)}};
+        }, this->const_data(), rhs.const_data());
+      return mismatch_count;
+    }
   }
 };
 

@@ -433,6 +433,9 @@
     test_reductions_partial_block:
       inputs: "-n 513"
       skip: []
+    test_reductions_full_block:
+      inputs: "-n 512"
+      skip: []
     test_reductions_manual_two_pass:
       inputs: "-n 1048579"
       skip: []
