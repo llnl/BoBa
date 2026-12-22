@@ -335,6 +335,14 @@ struct run
     go(check, type_id, sampling_tolerance, which_test);
   }
 
+  /**
+   * @brief Checks I/O round trips against the original objects.
+   * @param check Accumulates round-trip failures.
+   * @param type_id Scalar label used in filenames.
+   * @param sampling_tolerance Maximum accepted reconstruction error.
+   * @param which_test Case selector; zero runs all cases.
+   * @note Object kinds use distinct filenames so CI cases can run concurrently.
+   */
   void go(bool& check, const std::string& type_id, real_data_t sampling_tolerance, size_t which_test)
   {
     //
@@ -495,11 +503,11 @@ struct run
 
     if ((which_test == 0) or (which_test == 9))
     {
-      boba_print("\n Block vector i/o tests");
+      boba_print("\n Block tensor i/o tests");
       auto sizes = ::boba::to_array(tensor_sizes{});
       constexpr size_t block_size = 2;
       ::boba::BlockVector<boba::Tensor<dimension, space, data_t>> test(block_size);
-      test.rename(prefix + "block_vector_" + suffix);
+      test.rename(prefix + "block_tensor_" + suffix);
       initialize<tensor_sizes>(test);
       auto error_measurement = [block_size](const auto& A, const auto& B)
       {

@@ -122,6 +122,13 @@ BoBa's link-time dependencies currently include:
 - NVIDIA libraries: cuBLAS, cuSOLVER, cuSPARSE, cuTENSOR
 - AMD hipBLAS, hipSOLVER, rocBLAS, rocSOLVER, hipTENSOR
 
+cuFFT and hipFFT are optional. The build enables them when their headers and
+libraries are available; otherwise, BoBa still builds and GPU FFT calls report
+a runtime error. CPU FFT remains available through Eigen. To disable detection,
+use `-DBOBA_ENABLE_CUFFT=OFF` or `-DBOBA_ENABLE_HIPFFT=OFF` with CMake, or
+`BOBA_CUFFT=0` or `BOBA_HIPFFT=0` with Make. For a separate hipFFT installation,
+set `HIPFFT_DIR` with CMake or `HIPFFT_INSTALL_DIR` with Make.
+
 ## Quick example
 
 To ensure that everything is ready to go, let's try to build everything.

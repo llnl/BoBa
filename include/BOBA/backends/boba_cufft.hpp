@@ -5,14 +5,14 @@
 #include <cassert>
 #include <vector>
 
-#ifdef BOBA_CUDA_LIBS
+#ifdef BOBA_CUFFT
 #include <cufft.h>
 #endif
 
 namespace boba
 {
 
-#ifdef BOBA_CUDA_LIBS
+#ifdef BOBA_CUFFT
 
 /**
  * @brief Executes a batched complex double FFT on CUDA tensors.
@@ -122,7 +122,7 @@ void cuda_fft(
   detail::ignore(out);
   detail::ignore(batch_size);
   detail::ignore(is_inverse);
-  boba_error("Cuda is not enabled");
+  boba_error("cuFFT support is not available");
 }
 
 /**
@@ -145,7 +145,7 @@ void cuda_fft(
   detail::ignore(out);
   detail::ignore(batch_size);
   detail::ignore(is_inverse);
-  boba_error("Cuda is not enabled");
+  boba_error("cuFFT support is not available");
 }
 
 #endif

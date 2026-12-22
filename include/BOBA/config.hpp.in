@@ -61,9 +61,11 @@
 #cmakedefine BOBA_METAL
 #cmakedefine BOBA_CUDA
 #cmakedefine BOBA_CUDA_LIBS
+#cmakedefine BOBA_CUFFT
 #cmakedefine BOBA_CUTENSOR
 #cmakedefine BOBA_HIP
 #cmakedefine BOBA_HIP_LIBS
+#cmakedefine BOBA_HIPFFT
 #cmakedefine BOBA_HIPTENSOR
 #cmakedefine BOBA_EIGEN_TENSOR
 #cmakedefine BOBA_UMPIRE

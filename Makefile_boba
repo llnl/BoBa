@@ -340,23 +340,35 @@ CXXFLAGS := ${CXXFLAGS} -O3 -g -lineinfo
 endif
 
 ifneq ($(IS_DARWIN),) # LANL Darwin V100s (no cuTENSOR installed: leave BOBA_CUTENSOR off)
-CUDA_LIBS := ${CUDA_LIBS} -L${DARWIN_CUDA_HOME}/lib64 -lcuda -lcusolver -lcudart -lcublas -lcublasLt -lcusparse -lcufft -lnvJitLink
+CUDA_LIBS := ${CUDA_LIBS} -L${DARWIN_CUDA_HOME}/lib64 -lcuda -lcusolver -lcudart -lcublas -lcublasLt -lcusparse -lnvJitLink
 endif
 ifeq ($(IS_VENADITO), vt-rfe) # LANL Venadito GH200
-CUDA_LIBS := ${CUDA_LIBS} -L${VENADITO_CUDA_HOME}/lib64 -lcuda -lcusolver -lcudart -lcublas -lcublasLt -lcusparse -lcufft -lnvJitLink
+CUDA_LIBS := ${CUDA_LIBS} -L${VENADITO_CUDA_HOME}/lib64 -lcuda -lcusolver -lcudart -lcublas -lcublasLt -lcusparse -lnvJitLink
 endif
 ifeq ($(IS_MATRIX), matrix) # matrix
-CUDA_LIBS := ${CUDA_LIBS} -lcuda -lcusolver -lcudart -lmetis_static -lcublas -lcublasLt -lcusparse -lculibos -lcufft -lnvJitLink
+CUDA_LIBS := ${CUDA_LIBS} -lcuda -lcusolver -lcudart -lmetis_static -lcublas -lcublasLt -lcusparse -lculibos -lnvJitLink
 CUTENSOR_INSTALL_DIR=/collab/usr/global/tools/nvidia/nvhpc/toss_4_x86_64_ib/nvhpc-25.1/Linux_x86_64/25.1/math_libs/12.6/targets/x86_64-linux
 # Set the default to 1 only if BOBA_CUTENSOR was not already set.
 BOBA_CUTENSOR ?= 1
 endif
 ifeq ($(HOSTNAME), dev-amd24-h200) # MSU h200s
 CUDA_LIBS := ${CUDA_LIBS} -L/opt/software-current/2023.06/x86_64/generic/software/cuTENSOR/2.0.1.2-CUDA-12.1.1/lib
-CUDA_LIBS := ${CUDA_LIBS} -lcuda -lcusolver -lcudart_static -lmetis_static -lcublas_static -lcublasLt_static -lcusparse_static -lculibos -lcufft -lnvToolsExt
+CUDA_LIBS := ${CUDA_LIBS} -lcuda -lcusolver -lcudart_static -lmetis_static -lcublas_static -lcublasLt_static -lcusparse_static -lculibos -lnvToolsExt
 CUTENSOR_INSTALL_DIR=/opt/software-current/2023.06/x86_64/generic/software/cuTENSOR/2.0.1.2-CUDA-12.1.1
 # Set the default to 1 only if BOBA_CUTENSOR was not already set.
 BOBA_CUTENSOR ?= 1
+endif
+
+# Set BOBA_CUFFT=0 to disable GPU FFT even when cuFFT is installed.
+BOBA_CUFFT ?= 1
+CUFFT_HEADER := $(firstword $(wildcard $(CUDA_TOOLKIT_ROOT)/include/cufft.h $(CUDA_TOOLKIT_ROOT)/targets/*/include/cufft.h))
+CUFFT_LIBRARY := $(firstword $(wildcard $(CUDA_TOOLKIT_ROOT)/lib64/libcufft.so $(CUDA_TOOLKIT_ROOT)/lib/libcufft.so $(CUDA_TOOLKIT_ROOT)/targets/*/lib/libcufft.so))
+ifeq ($(BOBA_CUFFT),1)
+ifneq ($(and $(CUFFT_HEADER),$(CUFFT_LIBRARY)),)
+INCLUDES := ${INCLUDES} -isystem $(dir $(CUFFT_HEADER))
+CXX_DEFINES := ${CXX_DEFINES} -DBOBA_CUFFT
+CUDA_LIBS := ${CUDA_LIBS} ${CUFFT_LIBRARY}
+endif
 endif
 
 # Set BOBA_CUTENSOR=0 to skip the cuTENSOR include, define, and link settings.
@@ -400,8 +412,20 @@ else
 	CXXFLAGS := ${CXXFLAGS} -O3 -g
 endif
 
-ROCM_LIBS = -lhipsolver -lrocblas -lrocsolver -lhipblas -lhipsparse -lhipfft -lroctracer64 -lroctx64
+ROCM_LIBS = -lhipsolver -lrocblas -lrocsolver -lhipblas -lhipsparse -lroctracer64 -lroctx64
 HIP_INSTALL_DIR=/usr/tce/packages/rocmcc/rocmcc-7.0.0-magic
+# Set BOBA_HIPFFT=0 to disable GPU FFT even when hipFFT is installed.
+BOBA_HIPFFT ?= 1
+HIPFFT_INSTALL_DIR ?= ${HIP_INSTALL_DIR}
+HIPFFT_HEADER := $(wildcard $(HIPFFT_INSTALL_DIR)/include/hipfft/hipfft.h)
+HIPFFT_LIBRARY := $(firstword $(wildcard $(HIPFFT_INSTALL_DIR)/lib/libhipfft.so $(HIPFFT_INSTALL_DIR)/lib64/libhipfft.so))
+ifeq ($(BOBA_HIPFFT),1)
+ifneq ($(and $(HIPFFT_HEADER),$(HIPFFT_LIBRARY)),)
+INCLUDES := ${INCLUDES} -isystem ${HIPFFT_INSTALL_DIR}/include
+CXX_DEFINES := ${CXX_DEFINES} -DBOBA_HIPFFT
+ROCM_LIBS := ${ROCM_LIBS} ${HIPFFT_LIBRARY}
+endif
+endif
 # Set the default to 1 only if BOBA_HIPTENSOR was not already set.
 BOBA_HIPTENSOR ?= 1
 ifeq ($(BOBA_HIPTENSOR),1)

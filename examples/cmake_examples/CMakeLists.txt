@@ -15,10 +15,11 @@ if(ENABLE_CUDA)
     message(STATUS "CMAKE_CUDA_FLAGS: ${CMAKE_CUDA_FLAGS}")
     if(NOT CMAKE_CUDA_FLAGS) # assume nvcc as default
         set(USING_BOBA_DEFAULT_CUDA_TOOLCHAIN ON)
-        set(HOST_OPT_FLAGS "--expt-relaxed-constexpr --extended-lambda -x cu -Xcompiler -O3 -Xcompiler -finline-functions ")
+        set(HOST_OPT_FLAGS "--expt-relaxed-constexpr --extended-lambda -Xcompiler -O3 -Xcompiler -finline-functions ")
         set(CMAKE_CUDA_FLAGS "-O3 ${HOST_OPT_FLAGS}")
     endif()
 elseif(ENABLE_HIP)
+    enable_language(HIP)
     if(NOT ROCM_PATH)
     # First try finding paths given by the user
         find_path(ROCM_PATH

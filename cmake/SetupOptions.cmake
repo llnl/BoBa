@@ -9,6 +9,8 @@ set(BOBA_ENABLE_HDF5 Off CACHE BOOL "BOBA Use HDF5")
 set(BOBA_ENABLE_ZLIB Off CACHE BOOL "BOBA Find zlib for HDF5 package dependencies")
 set(BOBA_ENABLE_METAL Off CACHE BOOL "BOBA Use Metal GPU backend")
 set(BOBA_HIP_LIBS Off CACHE BOOL "BOBA Use ROCM/HIP software stack")
+set(BOBA_ENABLE_CUFFT On CACHE BOOL "Enable cuFFT when available")
+set(BOBA_ENABLE_HIPFFT On CACHE BOOL "Enable hipFFT when available")
 if(BOBA_ENABLE_CUDA)
   find_path(BOBA_CUTENSOR_INCLUDE_DIR cutensor.h
     HINTS ${CUTENSOR_ROOT} ENV CUTENSOR_ROOT

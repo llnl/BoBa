@@ -8,8 +8,16 @@
 #include <caliper/cali.h>
 #endif
 
-#ifdef BOBA_HIP
+#if defined(BOBA_PROFILING) && defined(BOBA_HIP)
 #include <roctracer/roctx.h>
+#endif
+
+#if defined(BOBA_PROFILING) && defined(BOBA_CUDA)
+#if __has_include(<nvtx3/nvToolsExt.h>)
+#include <nvtx3/nvToolsExt.h>
+#else
+#include <nvToolsExt.h>
+#endif
 #endif
 
 namespace boba

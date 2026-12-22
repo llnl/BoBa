@@ -15,9 +15,18 @@ set(TPL_DEPS)
 #------------------------------------------------------------------------------
 # Create global variable to toggle between GPU targets
 #------------------------------------------------------------------------------
+set(CUFFT_FOUND FALSE)
 if(BOBA_ENABLE_CUDA)
     set(boba_device_depends cuda CACHE STRING "" FORCE)
     find_package(CUDAToolkit REQUIRED)
+    if(BOBA_ENABLE_CUFFT AND TARGET CUDA::cufft)
+        get_target_property(_cufft_include_dirs CUDA::cufft INTERFACE_INCLUDE_DIRECTORIES)
+        find_path(BOBA_CUFFT_INCLUDE_DIR cufft.h
+            HINTS ${_cufft_include_dirs} NO_DEFAULT_PATH)
+        if(BOBA_CUFFT_INCLUDE_DIR)
+            set(CUFFT_FOUND TRUE)
+        endif()
+    endif()
     set(CUDA_NAMEFLAG "_cuda")
 endif()
 if(BOBA_CUTENSOR)
@@ -213,6 +222,7 @@ endif()
 #------------------------------------------------------------------------------
 # HDF5
 #------------------------------------------------------------------------------
+set(BOBA_HDF5_TARGET "")
 if (HDF5_DIR AND BOBA_ENABLE_HDF5)
 
     if (NOT EXISTS "${HDF5_DIR}")
@@ -223,14 +233,22 @@ if (HDF5_DIR AND BOBA_ENABLE_HDF5)
         message(FATAL_ERROR "Given HDF5_DIR is not a directory: ${HDF5_DIR}")
     endif()
 
-    find_package(hdf5 REQUIRED PATHS ${HDF5_DIR} )
-    message(STATUS "Checking for expected HDF5 target 'hdf5-static'")
-    if (NOT TARGET hdf5-static)
-        message(FATAL_ERROR "HDF5 failed to load: ${HDF5_DIR}")
-    else()
-        message(STATUS "HDF5 loaded: ${HDF5_DIR}")
-        set(HDF5_FOUND TRUE CACHE BOOL "" FORCE)
+    find_package(hdf5 CONFIG REQUIRED PATHS ${HDF5_DIR})
+    # Prefer shared HDF5 when both forms are installed; retain its MPI usage requirements.
+    foreach(_hdf5_target IN ITEMS hdf5-shared hdf5::hdf5-shared hdf5-static hdf5::hdf5-static)
+        if (TARGET ${_hdf5_target})
+            set(BOBA_HDF5_TARGET ${_hdf5_target})
+            break()
+        endif()
+    endforeach()
+    if (NOT BOBA_HDF5_TARGET)
+        message(FATAL_ERROR "HDF5 has no shared or static C library target: ${HDF5_DIR}")
     endif()
+    if (HDF5_ENABLE_PARALLEL AND NOT TARGET MPI::MPI_C)
+        find_package(MPI REQUIRED COMPONENTS C)
+    endif()
+    message(STATUS "HDF5 loaded: ${HDF5_DIR} (${BOBA_HDF5_TARGET})")
+    set(HDF5_FOUND TRUE CACHE BOOL "" FORCE)
 else()
     message(STATUS "HDF5 support is OFF" )
     set(HDF5_FOUND FALSE CACHE BOOL "" FORCE)
@@ -239,7 +257,20 @@ endif()
 #------------------------------------------------------------------------------
 # HIP
 #------------------------------------------------------------------------------
+set(HIPFFT_FOUND FALSE)
 if(BOBA_ENABLE_HIP AND BOBA_HIP_LIBS)
+    if(BOBA_ENABLE_HIPFFT)
+        find_package(hipfft CONFIG QUIET HINTS ${HIPFFT_DIR})
+        if(hipfft_FOUND AND TARGET hip::hipfft)
+            get_target_property(_hipfft_include_dirs hip::hipfft INTERFACE_INCLUDE_DIRECTORIES)
+            find_path(BOBA_HIPFFT_INCLUDE_DIR hipfft/hipfft.h
+                HINTS ${_hipfft_include_dirs} NO_DEFAULT_PATH)
+            if(BOBA_HIPFFT_INCLUDE_DIR)
+                set(HIPFFT_FOUND TRUE)
+            endif()
+        endif()
+    endif()
+
     if (HIPSOLVER_DIR)
         if (NOT EXISTS "${HIPSOLVER_DIR}")
             message(FATAL_ERROR "Given HIPSOLVER_DIR does not exist: ${HIPSOLVER_DIR}")
@@ -418,6 +449,7 @@ endforeach()
 #------------------------------------------------------------------------------
 blt_list_append(TO TPL_DEPS ELEMENTS cuda cuda_runtime IF BOBA_ENABLE_CUDA)
 blt_list_append(TO TPL_DEPS ELEMENTS CUDA::cublas CUDA::cublasLt CUDA::cusolver CUDA::cusparse IF BOBA_ENABLE_CUDA)
+blt_list_append(TO TPL_DEPS ELEMENTS CUDA::cufft IF CUFFT_FOUND)
 blt_list_append(TO TPL_DEPS ELEMENTS blt_hip blt_hip_runtime IF BOBA_ENABLE_HIP)
 blt_list_append(TO TPL_DEPS ELEMENTS openmp IF BOBA_ENABLE_OPENMP)
 

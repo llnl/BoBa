@@ -95,15 +95,22 @@ set( boba_depends )
 blt_list_append( TO boba_depends ELEMENTS camp IF CAMP_FOUND )
 blt_list_append( TO boba_depends ELEMENTS fmt::fmt IF FMT_FOUND )
 blt_list_append( TO boba_depends ELEMENTS caliper IF CALIPER_FOUND )
-blt_list_append( TO boba_depends ELEMENTS hdf5-static IF HDF5_FOUND )
+blt_list_append( TO boba_depends ELEMENTS ${BOBA_HDF5_TARGET} IF HDF5_FOUND )
 blt_list_append( TO boba_depends ELEMENTS Eigen3::Eigen IF EIGEN_FOUND )
 blt_list_append( TO boba_depends ELEMENTS umpire IF UMPIRE_FOUND )
-blt_list_append( TO boba_depends ELEMENTS nvToolsExt IF BOBA_ENABLE_CUDA )
+if(BOBA_ENABLE_CUDA)
+  if(TARGET CUDA::nvtx3)
+    list(APPEND boba_depends CUDA::nvtx3)
+  elseif(TARGET CUDA::nvToolsExt)
+    list(APPEND boba_depends CUDA::nvToolsExt)
+  endif()
+endif()
 blt_list_append( TO boba_depends ELEMENTS roc::hipblas IF HIPBLAS_FOUND )
 blt_list_append( TO boba_depends ELEMENTS roc::hipsolver IF HIPSOLVER_FOUND )
 blt_list_append( TO boba_depends ELEMENTS roc::hipsparse IF HIPSPARSE_FOUND )
 blt_list_append( TO boba_depends ELEMENTS roc::rocsolver IF ROCSOLVER_FOUND )
 blt_list_append( TO boba_depends ELEMENTS roc::rocblas IF ROCBLAS_FOUND )
+blt_list_append( TO boba_depends ELEMENTS hip::hipfft IF HIPFFT_FOUND )
 
 
 message(STATUS "boba_depends: ${boba_depends} ${TPL_DEPS}")
@@ -122,6 +129,8 @@ blt_add_library(
   SOURCES ${boba_sources}
   DEFINES ${boba_defines}
   DEPENDS_ON ${boba_depends} ${TPL_DEPS})
+
+target_compile_features(BOBA PUBLIC cxx_std_20)
 
 if(BOBA_CUTENSOR)
   target_include_directories(BOBA PUBLIC ${BOBA_CUTENSOR_INCLUDE_DIR})

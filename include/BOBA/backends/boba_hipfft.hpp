@@ -5,14 +5,14 @@
 #include <cassert>
 #include <vector>
 
-#ifdef BOBA_HIP_LIBS
+#ifdef BOBA_HIPFFT
 #include <hipfft/hipfft.h>
 #endif
 
 namespace boba
 {
 
-#ifdef BOBA_HIP_LIBS
+#ifdef BOBA_HIPFFT
 
 #define hipfft_assert(a) hip_fft_assert_(a, #a, __LINE__, __FUNCTION__, __FILE__);
 
@@ -160,7 +160,7 @@ void hip_fft(
   detail::ignore(out);
   detail::ignore(batch_size);
   detail::ignore(is_inverse);
-  boba_error("Hip is not enabled");
+  boba_error("hipFFT support is not available");
 }
 
 /**
@@ -183,7 +183,7 @@ void hip_fft(
   detail::ignore(out);
   detail::ignore(batch_size);
   detail::ignore(is_inverse);
-  boba_error("Hip is not enabled");
+  boba_error("hipFFT support is not available");
 }
 #endif
 
